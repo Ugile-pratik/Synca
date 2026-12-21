@@ -11,7 +11,7 @@ Django~=5.0
 mysqlclient~=2.2
 
 # For handling image uploads (e.g., PG photos, user profiles)
-Pillow~=10.1
+Pillow>=10.1
 
 # For loading environment variables from a .env file (for SECRET_KEY, DB passwords, etc.)
 python-dotenv~=1.0

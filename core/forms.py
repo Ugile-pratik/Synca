@@ -4,6 +4,7 @@ from datetime import timedelta
 from string import ascii_uppercase
 
 from django import forms
+from django.contrib.auth.forms import AuthenticationForm
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 
@@ -25,6 +26,7 @@ AMENITY_CHOICES = [
 
 
 class RegisterForm(forms.ModelForm):
+    email = forms.EmailField(required=True)
     password1 = forms.CharField(label="Password", widget=forms.PasswordInput)
     password2 = forms.CharField(label="Confirm Password", widget=forms.PasswordInput)
     gender = forms.ChoiceField(
@@ -49,6 +51,12 @@ class RegisterForm(forms.ModelForm):
             "user_type",
             "profile_photo",
         ]
+
+    def clean_email(self):
+        email = (self.cleaned_data.get("email") or "").strip().lower()
+        if email and User.objects.filter(email__iexact=email).exists():
+            raise forms.ValidationError("An account with this email address already exists.")
+        return email
 
     def clean(self):
         cleaned_data = super().clean()
@@ -78,6 +86,18 @@ class RegisterForm(forms.ModelForm):
         if commit:
             user.save()
         return user
+
+
+class EmailOrUsernameAuthenticationForm(AuthenticationForm):
+    """Allow logging in with either a username or an email address."""
+
+    def clean(self):
+        identifier = (self.cleaned_data.get("username") or "").strip()
+        if identifier and not User.objects.filter(username=identifier).exists():
+            matched_user = User.objects.filter(email__iexact=identifier).first()
+            if matched_user:
+                self.cleaned_data["username"] = matched_user.username
+        return super().clean()
 
 
 class MultiFileInput(forms.ClearableFileInput):
@@ -188,18 +208,18 @@ class OfflineBookingForm(forms.Form):
                 field.widget.attrs["class"] = f"{existing_class} {css_class}".strip()
 
         self.fields["first_name"].widget.attrs.update(
-            {"placeholder": "Tenant first name", "minlength": 2, "autocomplete": "given-name"}
+            {"placeholder": "First Name", "minlength": 2, "autocomplete": "given-name"}
         )
         self.fields["last_name"].widget.attrs.update(
-            {"placeholder": "Tenant last name", "minlength": 2, "autocomplete": "family-name"}
+            {"placeholder": "Last Name", "minlength": 2, "autocomplete": "family-name"}
         )
         self.fields["email"].widget.attrs.update(
-            {"placeholder": "tenant@example.com", "autocomplete": "email"}
+            {"placeholder": "Email", "autocomplete": "email"}
         )
         self.fields["age"].widget.attrs.update({"min": 0, "max": 120})
         self.fields["contact_number"].widget.attrs.update(
             {
-                "placeholder": "e.g., +91 98765 43210",
+                "placeholder": "Contact Number",
                 "pattern": r"^[0-9+\-\s()]{7,15}$",
                 "inputmode": "tel",
                 "maxlength": 20,
@@ -352,26 +372,26 @@ class PropertyForm(forms.ModelForm):
             "lock_in_period",
         ]
         widgets = {
-            "pg_name": forms.TextInput(attrs={"class": "form-control", "placeholder": "e.g., Sunshine PG"}),
-            "area": forms.TextInput(attrs={"class": "form-control", "placeholder": "e.g., Koramangala"}),
+            "pg_name": forms.TextInput(attrs={"class": "form-control", "placeholder": "PG/Hostel Name"}),
+            "area": forms.TextInput(attrs={"class": "form-control", "placeholder": "Area"}),
             "address": forms.Textarea(
                 attrs={
                     "class": "form-control",
                     "rows": 2,
-                    "placeholder": "Enter complete address with landmarks",
+                    "placeholder": "Full Address",
                 }
             ),
             "pg_type": forms.Select(attrs={"class": "form-select"}),
-            "description": forms.Textarea(attrs={"class": "form-control", "rows": 4}),
-            "deposit": forms.NumberInput(attrs={"class": "form-control", "min": 0, "step": "0.01"}),
-            "lock_in_period": forms.NumberInput(attrs={"class": "form-control", "min": 0}),
+            "description": forms.Textarea(attrs={"class": "form-control", "rows": 4, "placeholder": "Description"}),
+            "deposit": forms.NumberInput(attrs={"class": "form-control", "min": 0, "step": "0.01", "placeholder": "Deposit Amount"}),
+            "lock_in_period": forms.NumberInput(attrs={"class": "form-control", "min": 0, "placeholder": "Lock-in Period (months)"}),
         }
 
     def __init__(self, *args, owner=None, **kwargs):
         self.owner = owner
         super().__init__(*args, **kwargs)
-        self.fields["city"].widget.attrs.update({"class": "form-control", "placeholder": "e.g., Bangalore"})
-        self.fields["pincode"].widget.attrs.update({"class": "form-control", "placeholder": "e.g., 560034"})
+        self.fields["city"].widget.attrs.update({"class": "form-control", "placeholder": "City"})
+        self.fields["pincode"].widget.attrs.update({"class": "form-control", "placeholder": "PIN Code"})
         self._existing_image_count = 0
         if self.instance and getattr(self.instance, "pk", None):
             self._existing_image_count = self.instance.images.count()
@@ -382,6 +402,8 @@ class PropertyForm(forms.ModelForm):
                 self.fields["city"].initial = city
             if pincode:
                 self.fields["pincode"].initial = pincode
+            if self.instance.amenities:
+                self.initial["amenities"] = self.instance.amenities_list
         self._require_images = self._existing_image_count == 0
         property_images_field = self.fields["property_images"]
         property_images_field.required = False
@@ -610,6 +632,13 @@ class BookingDatesForm(forms.ModelForm):
         cleaned_data = super().clean()
         check_in = cleaned_data.get("check_in")
         check_out = cleaned_data.get("check_out")
+        instance = getattr(self, "instance", None)
+        today = timezone.now().date()
+        if instance and getattr(instance, "status", None) == "active":
+            if instance.check_in and check_in and check_in != instance.check_in:
+                self.add_error("check_in", "Check-in date cannot be changed for an active stay.")
+        elif check_in and check_in < today:
+            self.add_error("check_in", "Check-in date cannot be in the past.")
         if check_in and check_out and check_out <= check_in:
             self.add_error("check_out", "Check-out date must be after check-in date.")
         lock_in = getattr(self, "lock_in_months", None)
@@ -640,10 +669,8 @@ class BookingRequestDatesForm(forms.ModelForm):
         if not self.initial.get("check_in"):
             self.initial["check_in"] = today
         if not self.initial.get("check_out"):
-            if self.lock_in_months:
-                self.initial["check_out"] = add_months(self.initial["check_in"], self.lock_in_months)
-            else:
-                self.initial["check_out"] = today + timedelta(days=30)
+            months = self.lock_in_months or 1
+            self.initial["check_out"] = add_months(self.initial["check_in"], months)
 
         self.fields["check_in"].required = True
         self.fields["check_out"].required = True

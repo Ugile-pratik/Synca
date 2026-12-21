@@ -2,11 +2,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import TYPE_CHECKING, Any, Iterable
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.forms import PasswordChangeForm
+from django.db import transaction
 from django.db.models import Avg, Count, Min, Prefetch, Q
 from django.utils import timezone
 from django.utils.text import slugify
@@ -119,13 +120,19 @@ class PGDetailService:
                 bookings = list(bed.bookings.all())
                 active_booking = None
                 pending_booking = None
+                completed_transition = False
                 for booking in bookings:
-                    booking.refresh_status(persist=False)
+                    prev_status = booking.status
+                    booking.refresh_status(persist=True)
+                    if prev_status != "completed" and booking.status == "completed":
+                        completed_transition = True
                     if booking.status == "pending" and pending_booking is None:
                         pending_booking = booking
-                    if booking.status in {"active", "upcoming"}:
+                    if booking.status in {"active", "upcoming"} and active_booking is None:
                         active_booking = booking
-                        break
+
+                if completed_transition:
+                    bed.refresh_from_db(fields=["is_available"])
 
                 if not bed.is_available and active_booking:
                     bed.current_booking = active_booking
@@ -324,7 +331,7 @@ class OwnerDashboardService:
         )
         bookings: list[Booking] = []
         for booking in booking_qs:
-            booking.refresh_status(persist=False)
+            booking.refresh_status(persist=True)
             booking.status_label = booking.get_status_display()
             booking.status_badge_class = self.STATUS_BADGE_MAP.get(booking.status, "bg-light text-muted")
             booking.card_state = "booking-cancelled" if booking.status == "cancelled" else ""
@@ -368,45 +375,74 @@ class OfflineBookingService:
         occupation: str | None,
         contact: str | None,
     ) -> Any:
-        occupant = User.objects.filter(email=email).first()
-        if occupant is None:
-            base_username = slugify_username(first_name, last_name, email)
-            username = base_username
-            counter = 1
-            while User.objects.filter(username=username).exists():
-                username = f"{base_username}{counter}"
-                counter += 1
-            occupant = User(username=username, email=email or "")
-            occupant.user_type = "student"
-            occupant.set_unusable_password()
+        normalized_email = (email or "").strip().lower()
+        occupant = User.objects.filter(email__iexact=normalized_email).first() if normalized_email else None
+        if occupant is not None:
+            if getattr(occupant, "user_type", "") == "owner":
+                raise ValueError("This email belongs to an owner account and cannot be assigned as a tenant.")
+            updated_fields: list[str] = []
+            if not occupant.first_name and first_name:
+                occupant.first_name = first_name
+                updated_fields.append("first_name")
+            if not occupant.last_name and last_name:
+                occupant.last_name = last_name
+                updated_fields.append("last_name")
+            if occupant.age is None and age is not None:
+                occupant.age = age
+                updated_fields.append("age")
+            if not occupant.gender and gender:
+                occupant.gender = gender
+                updated_fields.append("gender")
+            if not occupant.occupation and occupation:
+                occupant.occupation = occupation
+                updated_fields.append("occupation")
+            if not occupant.contact_number and contact:
+                occupant.contact_number = contact
+                updated_fields.append("contact_number")
+            if updated_fields:
+                occupant.save(update_fields=updated_fields)
+            return occupant
 
-        occupant.first_name = first_name
-        occupant.last_name = last_name
-        occupant.user_type = "student"
-        occupant.age = age
-        occupant.gender = gender
-        occupant.occupation = occupation
-        occupant.contact_number = contact or ""
+        base_username = slugify_username(first_name, last_name, normalized_email)
+        username = base_username
+        counter = 1
+        while User.objects.filter(username=username).exists():
+            username = f"{base_username}{counter}"
+            counter += 1
+        occupant = User(
+            username=username,
+            email=normalized_email,
+            first_name=first_name,
+            last_name=last_name,
+            user_type="student",
+            age=age,
+            gender=gender,
+            occupation=occupation,
+            contact_number=contact or "",
+        )
+        occupant.set_unusable_password()
         occupant.save()
         return occupant
 
     def create_booking(self, bed: Bed, occupant: Any) -> Booking:
         today: date = timezone.now().date()
         lock_in_months = bed.room.pg.lock_in_period or 0
-        if lock_in_months:
-            checkout_date = add_months(today, lock_in_months)
-        else:
-            checkout_date = today + timedelta(days=30)
-        booking = Booking.objects.create(
-            user=occupant,
-            bed=bed,
-            booking_type="Offline",
-            status="active",
-            check_in=today,
-            check_out=checkout_date,
-        )
-        bed.is_available = False
-        bed.save(update_fields=["is_available"])
+        checkout_date = add_months(today, lock_in_months or 1)
+        with transaction.atomic():
+            locked_bed = Bed.objects.select_for_update().get(pk=bed.pk)
+            if not locked_bed.is_available:
+                raise ValueError("Selected bed has already been booked.")
+            booking = Booking.objects.create(
+                user=occupant,
+                bed=locked_bed,
+                booking_type="Offline",
+                status="active",
+                check_in=today,
+                check_out=checkout_date,
+            )
+            locked_bed.is_available = False
+            locked_bed.save(update_fields=["is_available"])
+            bed.is_available = False
         return booking
 
 
@@ -457,6 +493,15 @@ def slugify_username(first_name: str, last_name: str, email: str | None) -> str:
 
 
 @dataclass(frozen=True)
+class StaySummary:
+    total_days: int | None
+    months: int
+    remaining_days: int
+    stay_rent: Decimal | None
+    duration_label: str
+
+
+@dataclass(frozen=True)
 class BookingQuote:
     monthly_rent: Decimal
     security_deposit: Decimal
@@ -474,7 +519,7 @@ class BookingRequestService:
     def build_quote(self, bed: Bed) -> BookingQuote:
         monthly_rent = bed.room.price_per_bed or Decimal("0")
         raw_deposit = bed.room.pg.deposit
-        deposit_applicable = raw_deposit is not None
+        deposit_applicable = bool(raw_deposit and raw_deposit > 0)
         security_deposit = raw_deposit if deposit_applicable else Decimal("0")
         lock_in_period = bed.room.pg.lock_in_period or None
         total_amount = monthly_rent + security_deposit
@@ -486,20 +531,65 @@ class BookingRequestService:
             lock_in_period=lock_in_period,
         )
 
-    def create_booking(self, bed: Bed, *, check_in: date, check_out: date) -> Booking:
-        if not bed.is_available:
-            raise ValueError("Selected bed has already been booked.")
+    @staticmethod
+    def calculate_stay_summary(
+        monthly_rent: Decimal,
+        check_in: date | None,
+        check_out: date | None,
+    ) -> StaySummary:
+        """Compute calendar duration and full-stay rent using exact calendar months."""
 
-        booking = Booking.objects.create(
-            user=self.user,
-            bed=bed,
-            booking_type="Online",
-            status="pending",
-            check_in=check_in,
-            check_out=check_out,
+        if not check_in or not check_out or check_out <= check_in:
+            return StaySummary(None, 0, 0, None, "—")
+
+        total_days = (check_out - check_in).days
+        months = 0
+        while add_months(check_in, months + 1) <= check_out:
+            months += 1
+
+        anchor = add_months(check_in, months)
+        remaining_days = (check_out - anchor).days
+
+        parts: list[str] = []
+        if months:
+            parts.append(f"{months} month{'s' if months != 1 else ''}")
+        if remaining_days:
+            parts.append(f"{remaining_days} day{'s' if remaining_days != 1 else ''}")
+        duration_text = ", ".join(parts)
+        duration_label = f"{duration_text} ({total_days} days)" if months else duration_text
+
+        rent = Decimal(months) * monthly_rent
+        if remaining_days:
+            next_anchor = add_months(check_in, months + 1)
+            month_days = max(1, (next_anchor - anchor).days)
+            rent += (monthly_rent * Decimal(remaining_days)) / Decimal(month_days)
+        rent = rent.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+
+        return StaySummary(
+            total_days=total_days,
+            months=months,
+            remaining_days=remaining_days,
+            stay_rent=rent,
+            duration_label=duration_label,
         )
-        bed.is_available = False
-        bed.save(update_fields=["is_available"])
+
+    def create_booking(self, bed: Bed, *, check_in: date, check_out: date) -> Booking:
+        with transaction.atomic():
+            locked_bed = Bed.objects.select_for_update().get(pk=bed.pk)
+            if not locked_bed.is_available:
+                raise ValueError("Selected bed has already been booked.")
+
+            booking = Booking.objects.create(
+                user=self.user,
+                bed=locked_bed,
+                booking_type="Online",
+                status="pending",
+                check_in=check_in,
+                check_out=check_out,
+            )
+            locked_bed.is_available = False
+            locked_bed.save(update_fields=["is_available"])
+            bed.is_available = False
         return booking
 
 
@@ -552,17 +642,14 @@ class StudentBookingsService:
 
         bookings: list[Booking] = []
         for booking in booking_qs:
-            booking.refresh_status(persist=False)
+            booking.refresh_status(persist=True)
             booking.pg = booking.bed.room.pg
             booking.room = booking.bed.room
             if not booking.check_in:
                 booking.check_in = booking.booking_date.date()
             if not booking.check_out and booking.check_in:
                 lock_in_months = getattr(booking.pg, "lock_in_period", 0) or 0
-                if lock_in_months:
-                    booking.check_out = add_months(booking.check_in, lock_in_months)
-                else:
-                    booking.check_out = booking.check_in + timedelta(days=30)
+                booking.check_out = add_months(booking.check_in, lock_in_months or 1)
             booking.badge_class = self.STATUS_BADGE_MAP.get(booking.status, "secondary")
             booking.status_label = booking.get_status_display()
             primary_photo = getattr(booking.pg, "primary_photo", None)
@@ -664,7 +751,7 @@ class StudentProfileService:
             "pending": "warning",
         }
         for booking in bookings:
-            booking.refresh_status(persist=False)
+            booking.refresh_status(persist=True)
             booking.badge_class = badge_map.get(booking.status, "secondary")
         return list(bookings)
 
@@ -676,11 +763,10 @@ class BookingMutationService:
         self.user = user
 
     def update_dates(self, booking: Booking, data) -> BookingDatesForm:
+        booking.refresh_status(persist=True)
         form = BookingDatesForm(data, instance=booking)
-        lock_in = getattr(booking.bed.room.pg, "lock_in_period", None)
-        if lock_in:
-            months_label = "month" if lock_in == 1 else "months"
-            form.add_error(None, f"This booking has a lock-in period of {lock_in} {months_label}; dates cannot be changed.")
+        if booking.status in {"cancelled", "completed"}:
+            form.add_error(None, f"Cannot modify dates for a {booking.status} booking.")
             return form
         if form.is_valid():
             updated_booking = form.save()
@@ -688,12 +774,22 @@ class BookingMutationService:
         return form
 
     def cancel_booking(self, booking: Booking) -> None:
-        if booking.status == "cancelled":
+        booking.refresh_status(persist=True)
+        if booking.status in {"cancelled", "completed"}:
             return
         booking.mark_cancelled()
-        if booking.bed:
-            booking.bed.is_available = True
-            booking.bed.save(update_fields=["is_available"])
+        if booking.bed_id:
+            has_other_hold = (
+                Booking.objects.filter(
+                    bed_id=booking.bed_id,
+                    status__in=["active", "upcoming", "pending"],
+                )
+                .exclude(id=booking.id)
+                .exists()
+            )
+            if not has_other_hold and booking.bed:
+                booking.bed.is_available = True
+                booking.bed.save(update_fields=["is_available"])
 
 
 class BedAvailabilityService:

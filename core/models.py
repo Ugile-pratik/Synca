@@ -184,7 +184,7 @@ class Booking(models.Model):
             if not self.check_out or self.check_out < min_checkout:
                 self.check_out = min_checkout
         elif not self.check_out:
-            self.check_out = self.check_in + timedelta(days=30)
+            self.check_out = add_months(self.check_in, 1)
         self.save(update_fields=["status", "check_in", "check_out"])
 
     @property
@@ -223,12 +223,26 @@ class Booking(models.Model):
         return self.status
 
     def refresh_status(self, persist: bool = True) -> str:
+        previous_status = self.status
         new_status = self.calculate_status()
-        if new_status == self.status:
+        if new_status == previous_status:
             return self.status
         self.status = new_status
         if persist:
             self.save(update_fields=["status"])
+            if new_status == "completed" and self.bed_id:
+                has_other_hold = (
+                    Booking.objects.filter(
+                        bed_id=self.bed_id,
+                        status__in=["active", "upcoming", "pending"],
+                    )
+                    .exclude(id=self.id)
+                    .exists()
+                )
+                if not has_other_hold:
+                    Bed.objects.filter(id=self.bed_id, is_available=False).update(is_available=True)
+                    if "bed" in self.__dict__ and self.bed is not None:
+                        self.bed.is_available = True
         return self.status
 
     @property

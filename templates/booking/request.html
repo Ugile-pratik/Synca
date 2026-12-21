@@ -10,7 +10,6 @@
 
         <form method="POST" id="bookingForm"
             data-monthly-rent="{{ monthly_rent }}"
-            data-daily-rent="{{ daily_rent }}"
             data-security-deposit="{{ security_deposit }}"
             data-deposit-applicable="{% if deposit_applicable %}true{% else %}false{% endif %}"
             data-lock-in-months="{% if lock_in_period %}{{ lock_in_period }}{% else %}0{% endif %}">
@@ -117,39 +116,31 @@
                     <h2 class="h5 mb-4">Price Summary</h2>
                     
                     <div class="d-flex justify-content-between mb-3">
-                        <span class="text-muted">Monthly Rent</span>
+                        <div>
+                            <span class="text-muted d-block">Starting Rent (1 Month)</span>
+                            <small class="text-muted">Fixed monthly rate (28–31 days)</small>
+                        </div>
                         <div>
                             <i class="bi bi-currency-rupee"></i>
-                            <strong>{{ monthly_rent|floatformat:0 }}</strong>
+                            <strong id="startingRentValue">{{ monthly_rent|floatformat:0 }}</strong>
                         </div>
                     </div>
 
                     <div class="d-flex justify-content-between mb-3">
-                        <span class="text-muted">Daily Rent (approx.)</span>
-                        <div>
-                            <i class="bi bi-currency-rupee"></i>
-                            <strong id="dailyRentValue">{{ daily_rent|floatformat:2 }}</strong>
+                        <span class="text-muted">Stay Duration</span>
+                        <div class="text-end">
+                            <strong id="stayDaysValue">{{ stay_duration_label }}</strong>
                         </div>
                     </div>
 
                     <div class="d-flex justify-content-between mb-3">
-                        <span class="text-muted">Stay Length</span>
                         <div>
-                            <strong id="stayDaysValue">
-                                {% if requested_days is not None %}
-                                {{ requested_days }} day{{ requested_days|pluralize }}
-                                {% else %}
-                                —
-                                {% endif %}
-                            </strong>
+                            <span class="text-muted d-block">Total Rent for Stay</span>
+                            <small class="text-muted">Calculated by calendar months</small>
                         </div>
-                    </div>
-
-                    <div class="d-flex justify-content-between mb-3">
-                        <span class="text-muted">Rent for Stay</span>
                         <div>
                             <i class="bi bi-currency-rupee"></i>
-                            <strong id="stayRentValue">{{ stay_rent|floatformat:0 }}</strong>
+                            <strong id="stayRentValue">{% if stay_rent is not None %}{{ stay_rent|floatformat:0 }}{% else %}—{% endif %}</strong>
                         </div>
                     </div>
                     
@@ -158,7 +149,7 @@
                         {% if deposit_applicable %}
                         <div>
                             <i class="bi bi-currency-rupee"></i>
-                            <strong>{{ security_deposit|floatformat:0 }}</strong>
+                            <strong id="securityDepositValue">{{ security_deposit|floatformat:0 }}</strong>
                         </div>
                         {% else %}
                         <div class="text-muted">Not applicable</div>
@@ -178,13 +169,17 @@
 
                     <hr class="my-3">
                     
-                    <div class="d-flex justify-content-between mb-4">
-                        <strong>Estimated Total</strong>
+                    <div class="d-flex justify-content-between mb-2">
+                        <div>
+                            <strong class="d-block">Total Due at Start</strong>
+                            <small class="text-muted">1st month rent{% if deposit_applicable %} + security deposit{% endif %}</small>
+                        </div>
                         <div class="fs-4">
                             <i class="bi bi-currency-rupee"></i>
-                            <strong id="estimatedTotalValue">{{ estimated_total|floatformat:0 }}</strong>
+                            <strong id="estimatedTotalValue">{{ total_amount|floatformat:0 }}</strong>
                         </div>
                     </div>
+                    <div class="mb-4"></div>
 
                     <button type="submit" class="btn btn-primary btn-lg w-100" id="confirmBtn">
                         <span class="spinner-border spinner-border-sm d-none" id="spinner"></span>

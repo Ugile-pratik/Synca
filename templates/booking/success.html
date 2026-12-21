@@ -69,9 +69,10 @@
                                 {% endif %}
                             </dd>
 
-                            <dt class="col-5 text-muted">Monthly Rent</dt>
+                            <dt class="col-5 text-muted">Starting Rent (1 Month)</dt>
                             <dd class="col-7">
                                 <i class="bi bi-currency-rupee"></i>{{ monthly_rent|floatformat:0 }}
+                                <span class="text-muted">(fixed monthly rate)</span>
                             </dd>
 
                             {% if deposit_applicable %}
@@ -90,7 +91,7 @@
                                 {% endif %}
                             </dd>
 
-                            <dt class="col-5 text-muted">Total Amount</dt>
+                            <dt class="col-5 text-muted">Total Due at Start</dt>
                             <dd class="col-7">
                                 <strong><i class="bi bi-currency-rupee"></i>{{ total_amount|floatformat:0 }}</strong>
                             </dd>

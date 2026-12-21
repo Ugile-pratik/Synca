@@ -6,7 +6,6 @@ from urllib.parse import urlsplit
 
 from django.contrib import messages
 from django.contrib.auth import login, logout, update_session_auth_hash
-from django.contrib.auth.forms import AuthenticationForm
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse_lazy
@@ -19,11 +18,12 @@ from .decorators import owner_required, student_required
 from .forms import (
     AMENITY_CHOICES,
     BookingRequestDatesForm,
+    EmailOrUsernameAuthenticationForm,
     OfflineBookingForm,
     PropertyForm,
     RegisterForm,
 )
-from .models import Bed, Booking, PG, Room
+from .models import Bed, Booking, PG, Room, add_months
 from .services import (
     BedAvailabilityService,
     BookingMutationService,
@@ -61,25 +61,19 @@ class BookingRequestView(TemplateView):
         if dates_form is None:
             dates_form = BookingRequestDatesForm(bed=self.bed)
 
-        daily_rent = (quote.monthly_rent or Decimal("0")) / Decimal("30")
         check_in = dates_form.initial.get("check_in")
         check_out = dates_form.initial.get("check_out")
-        requested_days = None
-        if check_in and check_out:
-            try:
-                requested_days = max(0, (check_out - check_in).days)
-            except Exception:  # pragma: no cover - defensive
-                requested_days = None
-        stay_rent = (daily_rent * Decimal(requested_days or 0)) if requested_days is not None else Decimal("0")
-        estimated_total = stay_rent + (quote.security_deposit if quote.deposit_applicable else Decimal("0"))
+        if dates_form.is_bound and dates_form.is_valid():
+            check_in = dates_form.cleaned_data.get("check_in")
+            check_out = dates_form.cleaned_data.get("check_out")
+        stay_summary = service.calculate_stay_summary(quote.monthly_rent, check_in, check_out)
         context.update(
             {
                 "bed": self.bed,
                 "monthly_rent": quote.monthly_rent,
-                "daily_rent": daily_rent,
-                "requested_days": requested_days,
-                "stay_rent": stay_rent,
-                "estimated_total": estimated_total,
+                "requested_days": stay_summary.total_days,
+                "stay_duration_label": stay_summary.duration_label,
+                "stay_rent": stay_summary.stay_rent,
                 "security_deposit": quote.security_deposit,
                 "total_amount": quote.total_amount,
                 "deposit_applicable": quote.deposit_applicable,
@@ -123,9 +117,14 @@ class BookingSuccessView(TemplateView):
         if not request.user.is_authenticated:
             messages.error(request, "You do not have access to this booking.")
             return redirect("home")
-        is_owner = getattr(request.user, "user_type", None) == "owner"
-        if self.booking.user != request.user and not is_owner:
+        is_pg_owner = (
+            getattr(request.user, "user_type", None) == "owner"
+            and self.booking.bed.room.pg.owner_id == request.user.id
+        )
+        if self.booking.user_id != request.user.id and not is_pg_owner:
             messages.error(request, "You do not have access to this booking.")
+            if getattr(request.user, "user_type", None) == "owner":
+                return redirect("owner_dashboard")
             return redirect("home")
         return super().dispatch(request, *args, **kwargs)
 
@@ -258,8 +257,12 @@ class StudentBookingCancelView(View):
             id=booking_id,
             user=request.user,
         )
+        booking.refresh_status(persist=True)
         if booking.status == "cancelled":
             messages.info(request, "This booking is already cancelled.")
+            return redirect("student_bookings")
+        if booking.status == "completed":
+            messages.error(request, "Completed bookings cannot be cancelled.")
             return redirect("student_bookings")
 
         service = self.service_class(request.user)
@@ -480,16 +483,25 @@ class OwnerOfflineBookingView(FormView):
             form.add_error("bed", "Selected bed has already been booked.")
             return self.form_invalid(form)
 
-        occupant = service.resolve_or_create_occupant(
-            first_name=form.cleaned_data["first_name"],
-            last_name=form.cleaned_data["last_name"],
-            email=form.cleaned_data["email"],
-            age=form.cleaned_data.get("age"),
-            gender=form.cleaned_data.get("gender") or None,
-            occupation=form.cleaned_data.get("occupation") or None,
-            contact=form.cleaned_data.get("contact_number"),
-        )
-        booking = service.create_booking(bed, occupant)
+        try:
+            occupant = service.resolve_or_create_occupant(
+                first_name=form.cleaned_data["first_name"],
+                last_name=form.cleaned_data["last_name"],
+                email=form.cleaned_data["email"],
+                age=form.cleaned_data.get("age"),
+                gender=form.cleaned_data.get("gender") or None,
+                occupation=form.cleaned_data.get("occupation") or None,
+                contact=form.cleaned_data.get("contact_number"),
+            )
+        except ValueError as exc:
+            form.add_error("email", str(exc))
+            return self.form_invalid(form)
+
+        try:
+            booking = service.create_booking(bed, occupant)
+        except ValueError:
+            form.add_error("bed", "Selected bed has already been booked.")
+            return self.form_invalid(form)
         messages.success(
             self.request,
             f"Offline booking created for {booking.user.get_full_name() or booking.user.username}.",
@@ -557,7 +569,7 @@ class ContactView(TemplateView):
 
 class LoginView(FormView):
     template_name = "auth/login.html"
-    form_class = AuthenticationForm
+    form_class = EmailOrUsernameAuthenticationForm
     success_url = reverse_lazy("home")
 
     def get_form_kwargs(self):
@@ -596,14 +608,11 @@ class LoginView(FormView):
 
 class LogoutView(RedirectView):
     pattern_name = "home"
-
-    def get(self, request, *args, **kwargs):
-        logout(request)
-        return super().get(request, *args, **kwargs)
+    http_method_names = ["post"]
 
     def post(self, request, *args, **kwargs):
         logout(request)
-        return super().get(request, *args, **kwargs)
+        return super().post(request, *args, **kwargs)
 
 
 class RegisterView(FormView):

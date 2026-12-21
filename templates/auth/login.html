@@ -33,24 +33,30 @@
                         
                         <form method="POST" action="{% url 'login' %}" id="loginForm" class="needs-validation" novalidate>
                             {% csrf_token %}
+
+                            {% if form.non_field_errors %}
+                            <div class="alert alert-danger" role="alert">
+                                {{ form.non_field_errors|join:", " }}
+                            </div>
+                            {% endif %}
                             
                             <div class="mb-3">
                                 <label for="username" class="form-label">Email or Username</label>
-                    <input type="text" class="form-control" id="username" name="username" 
-                        required placeholder="your.email@example.com or username" minlength="2" autocomplete="username">
-                    <div class="invalid-feedback">Please enter your email address or username.</div>
+                    <input type="text" class="form-control{% if form.username.errors %} is-invalid{% endif %}" id="username" name="username" 
+                        required placeholder="Email or Username" value="{{ form.username.value|default_if_none:'' }}" minlength="2" autocomplete="username">
+                    <div class="invalid-feedback">{% if form.username.errors %}{{ form.username.errors|join:', ' }}{% else %}Please enter your email address or username.{% endif %}</div>
                             </div>
                             
                             <div class="mb-4">
                                 <label for="password" class="form-label">Password</label>
-                    <div class="input-group input-group-password">
-                        <input type="password" class="form-control" id="password" name="password" 
+                    <div class="input-group input-group-password has-validation">
+                        <input type="password" class="form-control{% if form.password.errors %} is-invalid{% endif %}" id="password" name="password" 
                             required minlength="6" autocomplete="current-password">
                         <button type="button" class="btn btn-light border toggle-password" data-target="#password" aria-label="Show password">
                             <i class="bi bi-eye-slash"></i>
                         </button>
+                        <div class="invalid-feedback">{% if form.password.errors %}{{ form.password.errors|join:', ' }}{% else %}Your password must be at least 6 characters long.{% endif %}</div>
                     </div>
-                    <div class="invalid-feedback">Your password must be at least 6 characters long.</div>
                             </div>
 
                             <div class="d-flex justify-content-end mb-4">

@@ -60,6 +60,12 @@ export function initRegisterPage() {
       if (password1.value.trim().length < 8) {
         setCustomMessage(password1, 'Password must contain at least 8 characters.');
       }
+      if (password2 && password2.value) {
+        resetMessage(password2);
+        if (password2.value !== password1.value) {
+          setCustomMessage(password2, 'Passwords must match.');
+        }
+      }
     });
   }
 

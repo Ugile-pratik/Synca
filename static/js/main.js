@@ -42,7 +42,7 @@ const moduleRegistry = [
   {
     condition: () => document.getElementById('occupation-field'),
     loader: () =>
-      import('./modules/register.js').then((module) => {
+      import('./modules/register.js?v=20261127').then((module) => {
         const init = module.initRegisterPage || module.default;
         if (typeof init === 'function') {
           init();
@@ -52,7 +52,7 @@ const moduleRegistry = [
   {
     condition: () => document.getElementById('bookingForm'),
     loader: () =>
-      import('./modules/booking.js').then((module) => {
+      import('./modules/booking.js?v=20261127').then((module) => {
         const init = module.initBookingForm || module.default;
         if (typeof init === 'function') {
           init();
