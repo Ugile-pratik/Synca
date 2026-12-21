@@ -28,6 +28,86 @@ User = get_user_model()
 
 
 # ---------------------------------------------------------------------------
+# Shared domain helpers
+# ---------------------------------------------------------------------------
+
+
+class PGEligibilityError(ValueError):
+    """Raised when a user's gender is not eligible for a PG's type."""
+
+
+def validate_pg_gender_eligibility(
+    pg: PG,
+    gender: str | None,
+    *,
+    for_offline: bool = False,
+) -> tuple[bool, str | None]:
+    """Validate whether a resident with ``gender`` may book a bed in ``pg``."""
+
+    normalized_gender = (gender or "").strip().lower()
+    if pg.pg_type == "boys" and normalized_gender != "male":
+        if for_offline:
+            return (
+                False,
+                "This is an Only Boys PG and accepts only male tenants. "
+                "Please choose a Co-ed PG for other or unspecified genders.",
+            )
+        if normalized_gender == "female":
+            return (
+                False,
+                "Only male residents can book an Only Boys PG. Please choose a Girls or Co-ed PG.",
+            )
+        return (
+            False,
+            "Only male residents can book an Only Boys PG. "
+            "With your current gender setting, you can book Co-ed PGs (or update your gender in your profile).",
+        )
+
+    if pg.pg_type == "girls" and normalized_gender != "female":
+        if for_offline:
+            return (
+                False,
+                "This is an Only Girls PG and accepts only female tenants. "
+                "Please choose a Co-ed PG for other or unspecified genders.",
+            )
+        if normalized_gender == "male":
+            return (
+                False,
+                "Only female residents can book an Only Girls PG. Please choose a Boys or Co-ed PG.",
+            )
+        return (
+            False,
+            "Only female residents can book an Only Girls PG. "
+            "With your current gender setting, you can book Co-ed PGs (or update your gender in your profile).",
+        )
+
+    return True, None
+
+
+def release_expired_bookings(*, pg: PG | None = None, owner=None, bed: Bed | None = None) -> int:
+    """Complete active/upcoming stays whose check-out date has passed and release their beds."""
+
+    today = timezone.now().date()
+    queryset = Booking.objects.select_related("bed").filter(
+        status__in=["active", "upcoming"],
+        check_out__lt=today,
+    )
+    if bed is not None:
+        queryset = queryset.filter(bed=bed)
+    elif pg is not None:
+        queryset = queryset.filter(bed__room__pg=pg)
+    elif owner is not None:
+        queryset = queryset.filter(bed__room__pg__owner=owner)
+
+    completed_count = 0
+    for booking in queryset:
+        previous_status = booking.status
+        if booking.refresh_status(persist=True) == "completed" and previous_status != "completed":
+            completed_count += 1
+    return completed_count
+
+
+# ---------------------------------------------------------------------------
 # PG catalog and property detail helpers
 # ---------------------------------------------------------------------------
 
@@ -68,6 +148,7 @@ class PGCatalogService:
     def get_catalog(self, filters: PGFilters):
         """Apply filters and return the PG catalog queryset."""
 
+        release_expired_bookings()
         queryset = self.base_queryset.annotate(
             min_price=Min("rooms__price_per_bed"),
             average_rating=Avg("reviews__rating"),
@@ -95,7 +176,9 @@ class PGDetailService:
     def __init__(self, pg: PG) -> None:
         self.pg = pg
 
-    def get_rooms_with_beds(self):
+    def get_rooms_with_beds(self, *, include_occupants: bool = False):
+        release_expired_bookings(pg=self.pg)
+
         bed_bookings_prefetch = Prefetch(
             "beds",
             queryset=Bed.objects.prefetch_related(
@@ -134,20 +217,26 @@ class PGDetailService:
                 if completed_transition:
                     bed.refresh_from_db(fields=["is_available"])
 
-                if not bed.is_available and active_booking:
+                if include_occupants and not bed.is_available and active_booking:
                     bed.current_booking = active_booking
                     bed.current_occupant = active_booking.user if active_booking.user else None
                 else:
                     bed.current_booking = None
                     bed.current_occupant = None
 
-                bed.pending_booking = pending_booking if pending_booking and not bed.is_available else None
+                bed.pending_booking = (
+                    pending_booking if include_occupants and pending_booking and not bed.is_available else None
+                )
 
-            room.roommate_beds = [
-                bed
-                for bed in room.beds.all()
-                if getattr(bed, "current_occupant", None)
-            ]
+            room.roommate_beds = (
+                [
+                    bed
+                    for bed in room.beds.all()
+                    if getattr(bed, "current_occupant", None)
+                ]
+                if include_occupants
+                else []
+            )
 
         return rooms
 
@@ -162,9 +251,9 @@ class PGDetailService:
             return []
         return [amenity.strip() for amenity in self.pg.amenities.split(",") if amenity.strip()]
 
-    def build_context(self) -> dict[str, object]:
+    def build_context(self, *, include_occupants: bool = False) -> dict[str, object]:
         reviews = self.get_reviews()
-        rooms = self.get_rooms_with_beds()
+        rooms = self.get_rooms_with_beds(include_occupants=include_occupants)
         gallery_images = list(self.pg.images.all())
         return {
             "reviews": reviews,
@@ -175,6 +264,7 @@ class PGDetailService:
             "deposit": self.pg.deposit,
             "primary_image": self.pg.primary_photo,
             "gallery_images": gallery_images,
+            "can_view_occupants": include_occupants,
         }
 
 
@@ -299,6 +389,7 @@ class OwnerDashboardService:
         self.inventory_service = inventory_service or OwnerInventoryService(owner)
 
     def properties(self) -> Iterable[PG]:
+        release_expired_bookings(owner=self.owner)
         queryset = (
             PG.objects.filter(owner=self.owner)
             .annotate(
@@ -324,6 +415,7 @@ class OwnerDashboardService:
         return pgs
 
     def bookings(self) -> list[Booking]:
+        today = timezone.now().date()
         booking_qs = (
             Booking.objects.filter(bed__room__pg__owner=self.owner)
             .select_related("bed__room__pg", "user")
@@ -335,7 +427,10 @@ class OwnerDashboardService:
             booking.status_label = booking.get_status_display()
             booking.status_badge_class = self.STATUS_BADGE_MAP.get(booking.status, "bg-light text-muted")
             booking.card_state = "booking-cancelled" if booking.status == "cancelled" else ""
-            booking.can_approve = booking.status == "pending"
+            booking.is_expired_pending = bool(
+                booking.status == "pending" and booking.check_out and booking.check_out < today
+            )
+            booking.can_approve = booking.status == "pending" and not booking.is_expired_pending
             booking.can_cancel = booking.status in {"pending", "active", "upcoming"}
             bookings.append(booking)
         return bookings
@@ -361,6 +456,7 @@ class OfflineBookingService:
         self.owner = owner
 
     def ensure_bed_available(self, bed: Bed) -> bool:
+        release_expired_bookings(bed=bed)
         bed.refresh_from_db(fields=["is_available"])
         return bed.is_available
 
@@ -429,7 +525,16 @@ class OfflineBookingService:
         lock_in_months = bed.room.pg.lock_in_period or 0
         checkout_date = add_months(today, lock_in_months or 1)
         with transaction.atomic():
-            locked_bed = Bed.objects.select_for_update().get(pk=bed.pk)
+            locked_bed = Bed.objects.select_for_update().select_related("room__pg").get(pk=bed.pk)
+            release_expired_bookings(bed=locked_bed)
+            locked_bed.refresh_from_db(fields=["is_available"])
+            allowed, reason = validate_pg_gender_eligibility(
+                locked_bed.room.pg,
+                getattr(occupant, "gender", None),
+                for_offline=True,
+            )
+            if not allowed:
+                raise PGEligibilityError(reason or "Tenant is not eligible for this PG type.")
             if not locked_bed.is_available:
                 raise ValueError("Selected bed has already been booked.")
             booking = Booking.objects.create(
@@ -461,6 +566,12 @@ class OwnerBookingActionService:
             raise PermissionError("Cannot modify bookings for another owner.")
         if booking.status != "pending":
             return BookingActionOutcome("info", "This booking is no longer awaiting approval.")
+        today = timezone.now().date()
+        if booking.check_out and booking.check_out < today:
+            return BookingActionOutcome(
+                "error",
+                "Cannot approve this booking request because its check-out date has already passed.",
+            )
         booking.mark_active()
         if booking.bed:
             booking.bed.is_available = False
@@ -575,7 +686,15 @@ class BookingRequestService:
 
     def create_booking(self, bed: Bed, *, check_in: date, check_out: date) -> Booking:
         with transaction.atomic():
-            locked_bed = Bed.objects.select_for_update().get(pk=bed.pk)
+            locked_bed = Bed.objects.select_for_update().select_related("room__pg").get(pk=bed.pk)
+            release_expired_bookings(bed=locked_bed)
+            locked_bed.refresh_from_db(fields=["is_available"])
+            allowed, reason = validate_pg_gender_eligibility(
+                locked_bed.room.pg,
+                getattr(self.user, "gender", None),
+            )
+            if not allowed:
+                raise PGEligibilityError(reason or "You are not eligible to book this PG type.")
             if not locked_bed.is_available:
                 raise ValueError("Selected bed has already been booked.")
 
@@ -799,21 +918,32 @@ class BedAvailabilityService:
         self.owner = owner
 
     def toggle(self, bed: Bed, *, is_available: bool) -> None:
-        bed.is_available = is_available
-        bed.save(update_fields=["is_available"])
-        if not is_available:
-            return
-        affected_bookings = (
-            Booking.objects
-            .select_related("user")
-            .filter(bed=bed, status__in=["active", "upcoming", "pending"])
-        )
-        for booking in affected_bookings:
-            if booking.status != "cancelled":
-                booking.mark_cancelled()
+        with transaction.atomic():
+            locked_bed = Bed.objects.select_for_update().get(pk=bed.pk)
+            if is_available:
+                release_expired_bookings(bed=locked_bed)
+                blocking_booking = (
+                    Booking.objects.filter(
+                        bed=locked_bed,
+                        status__in=["pending", "upcoming", "active"],
+                    )
+                    .order_by("-booking_date")
+                    .first()
+                )
+                if blocking_booking:
+                    raise ValueError(
+                        f"Cannot mark this bed available because it has a {blocking_booking.status} booking "
+                        f"(Booking #{blocking_booking.id}). Cancel the booking first."
+                    )
+            locked_bed.is_available = is_available
+            locked_bed.save(update_fields=["is_available"])
+            bed.is_available = is_available
 
 
 __all__ = [
+    "PGEligibilityError",
+    "validate_pg_gender_eligibility",
+    "release_expired_bookings",
     "PGFilters",
     "PGCatalogService",
     "PGDetailService",

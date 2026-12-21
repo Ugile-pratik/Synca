@@ -295,10 +295,17 @@
                                         </p>
                                         <p class="mb-0">Monthly Rent: <strong><i class="bi bi-currency-rupee"></i>{{ booking.bed.room.price_per_bed|floatformat:0 }}</strong></p>
                                         {% if booking.status == 'pending' %}
-                                        <p class="text-warning small mt-2 mb-0">
-                                            <i class="bi bi-hourglass-split me-1"></i>
-                                            Awaiting your approval.
-                                        </p>
+                                            {% if booking.is_expired_pending %}
+                                            <p class="text-danger small mt-2 mb-0">
+                                                <i class="bi bi-calendar-x me-1"></i>
+                                                Check-out date has passed. This request can no longer be approved.
+                                            </p>
+                                            {% else %}
+                                            <p class="text-warning small mt-2 mb-0">
+                                                <i class="bi bi-hourglass-split me-1"></i>
+                                                Awaiting your approval.
+                                            </p>
+                                            {% endif %}
                                         {% endif %}
                                     </div>
                                 </div>

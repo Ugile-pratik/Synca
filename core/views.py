@@ -35,9 +35,12 @@ from .services import (
     OwnerInventoryService,
     PGCatalogService,
     PGDetailService,
+    PGEligibilityError,
     ReviewService,
     StudentBookingsService,
     StudentProfileService,
+    release_expired_bookings,
+    validate_pg_gender_eligibility,
 )
 
 
@@ -48,6 +51,15 @@ class BookingRequestView(TemplateView):
 
     def dispatch(self, request, *args, **kwargs):
         self.bed = self.get_bed(kwargs["bed_id"])
+        release_expired_bookings(bed=self.bed)
+        self.bed.refresh_from_db(fields=["is_available"])
+        allowed, reason = validate_pg_gender_eligibility(
+            self.bed.room.pg,
+            getattr(request.user, "gender", None),
+        )
+        if not allowed:
+            messages.error(request, reason or "You are not eligible to book this PG type.")
+            return redirect("pg_detail", pk=self.bed.room.pg.id)
         return super().dispatch(request, *args, **kwargs)
 
     def get_bed(self, bed_id: int) -> Bed:
@@ -98,6 +110,9 @@ class BookingRequestView(TemplateView):
                 check_in=dates_form.cleaned_data["check_in"],
                 check_out=dates_form.cleaned_data["check_out"],
             )
+        except PGEligibilityError as exc:
+            messages.error(request, str(exc))
+            return redirect("pg_detail", pk=self.bed.room.pg.id)
         except ValueError:
             messages.error(request, "Sorry, this bed has already been booked.")
             return redirect("pg_detail", pk=self.bed.room.pg.id)
@@ -290,7 +305,10 @@ class BedAvailabilityToggleView(View):
             return JsonResponse({"success": False, "error": "is_available must be provided as a boolean"}, status=400)
 
         service = self.service_class(request.user)
-        service.toggle(bed, is_available=payload["is_available"])
+        try:
+            service.toggle(bed, is_available=payload["is_available"])
+        except ValueError as exc:
+            return JsonResponse({"success": False, "error": str(exc)}, status=409)
         return JsonResponse({"success": True, "is_available": bed.is_available})
 
 
@@ -499,6 +517,9 @@ class OwnerOfflineBookingView(FormView):
 
         try:
             booking = service.create_booking(bed, occupant)
+        except PGEligibilityError as exc:
+            form.add_error("gender", str(exc))
+            return self.form_invalid(form)
         except ValueError:
             form.add_error("bed", "Selected bed has already been booked.")
             return self.form_invalid(form)
@@ -648,8 +669,14 @@ class PGDetailView(DetailView):
         review_eligibility = kwargs.pop("review_eligibility", None)
 
         context = super().get_context_data(**kwargs)
+        user = self.request.user
+        is_pg_owner = bool(
+            user.is_authenticated
+            and getattr(user, "user_type", None) == "owner"
+            and self.object.owner_id == user.id
+        )
         service = self.service_class(self.object)
-        context.update(service.build_context())
+        context.update(service.build_context(include_occupants=is_pg_owner))
 
         review_service = self.get_review_service()
         if review_eligibility is None:

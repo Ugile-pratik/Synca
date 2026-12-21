@@ -182,6 +182,9 @@ class OfflineBookingForm(forms.Form):
         if owner is None:
             raise ValueError("OfflineBookingForm requires an owner instance")
         self.owner = owner
+        from .services import release_expired_bookings
+
+        release_expired_bookings(owner=owner)
         available_beds = (
             Bed.objects.filter(room__pg__owner=owner, is_available=True)
             .select_related("room__pg")
@@ -230,9 +233,41 @@ class OfflineBookingForm(forms.Form):
         bed = self.cleaned_data["bed"]
         if bed.room.pg.owner != self.owner:
             raise forms.ValidationError("You can only assign beds from your own properties.")
+        from .services import release_expired_bookings
+
+        release_expired_bookings(bed=bed)
+        bed.refresh_from_db(fields=["is_available"])
         if not bed.is_available:
             raise forms.ValidationError("Selected bed is no longer available.")
         return bed
+
+    def clean(self):
+        cleaned_data = super().clean()
+        bed = cleaned_data.get("bed")
+        email = (cleaned_data.get("email") or "").strip().lower()
+        gender = cleaned_data.get("gender") or ""
+        if bed:
+            from .services import validate_pg_gender_eligibility
+
+            existing_user = User.objects.filter(email__iexact=email).first() if email else None
+            effective_gender = (
+                existing_user.gender
+                if existing_user is not None and existing_user.gender
+                else gender
+            )
+            allowed, reason = validate_pg_gender_eligibility(
+                bed.room.pg,
+                effective_gender,
+                for_offline=True,
+            )
+            if not allowed and reason:
+                if existing_user is not None and existing_user.gender and gender and existing_user.gender != gender:
+                    reason = (
+                        f"Existing account ({existing_user.email}) has gender "
+                        f"'{existing_user.get_gender_display()}'. {reason}"
+                    )
+                self.add_error("gender", reason)
+        return cleaned_data
 
 
 class AddRoomForm(forms.ModelForm):
@@ -610,6 +645,7 @@ class BookingDatesForm(forms.ModelForm):
         if instance and getattr(instance, "bed_id", None):
             pg = instance.bed.room.pg
             self.lock_in_months = pg.lock_in_period or None
+        min_checkout = None
         if self.lock_in_months:
             check_in = None
             try:
@@ -618,7 +654,16 @@ class BookingDatesForm(forms.ModelForm):
                 check_in = None
             if check_in:
                 min_checkout = add_months(check_in, self.lock_in_months)
-                self.fields["check_out"].widget.attrs["min"] = min_checkout.isoformat()
+        if instance and getattr(instance, "pk", None) and getattr(instance, "status", None) == "active":
+            today = timezone.now().date()
+            candidates = [today]
+            if instance.check_out:
+                candidates.append(instance.check_out)
+            if min_checkout:
+                candidates.append(min_checkout)
+            min_checkout = max(candidates)
+        if min_checkout:
+            self.fields["check_out"].widget.attrs["min"] = min_checkout.isoformat()
 
     class Meta:
         model = Booking
@@ -634,9 +679,29 @@ class BookingDatesForm(forms.ModelForm):
         check_out = cleaned_data.get("check_out")
         instance = getattr(self, "instance", None)
         today = timezone.now().date()
-        if instance and getattr(instance, "status", None) == "active":
-            if instance.check_in and check_in and check_in != instance.check_in:
-                self.add_error("check_in", "Check-in date cannot be changed for an active stay.")
+        is_active_stay = bool(
+            instance and getattr(instance, "pk", None) and getattr(instance, "status", None) == "active"
+        )
+        if is_active_stay:
+            if instance.check_in:
+                if check_in and check_in != instance.check_in:
+                    self.add_error("check_in", "Check-in date cannot be changed for an active stay.")
+                elif not check_in:
+                    cleaned_data["check_in"] = instance.check_in
+                    check_in = instance.check_in
+            if not check_out and instance.check_out:
+                self.add_error("check_out", "Check-out date is required for an active stay.")
+            elif check_out:
+                if check_out < today:
+                    self.add_error("check_out", "Check-out date cannot be in the past for an active stay.")
+                elif instance.check_out and check_out < instance.check_out:
+                    self.add_error(
+                        "check_out",
+                        (
+                            "An active stay cannot be shortened. Select a check-out date on or after "
+                            f"{instance.check_out.strftime('%b %d, %Y')}."
+                        ),
+                    )
         elif check_in and check_in < today:
             self.add_error("check_in", "Check-in date cannot be in the past.")
         if check_in and check_out and check_out <= check_in:
@@ -645,7 +710,8 @@ class BookingDatesForm(forms.ModelForm):
         if lock_in and check_in:
             min_checkout = add_months(check_in, lock_in)
             if not check_out:
-                cleaned_data["check_out"] = min_checkout
+                if not is_active_stay or not instance.check_out:
+                    cleaned_data["check_out"] = min_checkout
             elif check_out < min_checkout:
                 message = (
                     f"Minimum stay is {lock_in} month{'s' if lock_in != 1 else ''}. "
