@@ -91,7 +91,33 @@ EMAIL_PORT = int(os.getenv('EMAIL_PORT', '587'))
 EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER', '')
 EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD', '')
 EMAIL_USE_TLS = os.getenv('EMAIL_USE_TLS', 'True') == 'True'
-DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', EMAIL_HOST_USER or 'no-reply@synca.local')
+DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', EMAIL_HOST_USER or 'no-reply@synca.local').strip()
+
+# Brevo HTTPS API (transactional emails for verification codes)
+BREVO_API_KEY = os.getenv('BREVO_API_KEY', '').strip()
+BREVO_API_URL = os.getenv('BREVO_API_URL', 'https://api.brevo.com/v3/smtp/email').strip()
+BREVO_SENDER_NAME = os.getenv('BREVO_SENDER_NAME', 'Synca').strip()
+
+# Email verification code policy
+EMAIL_OTP_EXPIRY_MINUTES = 10
+EMAIL_OTP_MAX_ATTEMPTS = 5
+EMAIL_OTP_RESEND_COOLDOWN_SECONDS = 60
+EMAIL_OTP_MAX_PER_HOUR = 5
+
+AUTH_PASSWORD_VALIDATORS = [
+    {
+        'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator',
+    },
+    {
+        'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator',
+    },
+    {
+        'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator',
+    },
+    {
+        'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator',
+    },
+]
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 

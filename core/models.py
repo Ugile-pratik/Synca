@@ -298,6 +298,55 @@ class Review(models.Model):
         return f"Review for {self.pg.pg_name} by {self.user.username}"
 
 
+class EmailVerificationCode(models.Model):
+    """Hashed single-use 6-digit verification codes scoped to a purpose."""
+
+    PURPOSE_REGISTER = "register"
+    PURPOSE_PASSWORD_RESET = "password_reset"
+    PURPOSE_PASSWORD_CHANGE = "password_change"
+
+    PURPOSE_CHOICES = (
+        (PURPOSE_REGISTER, "Account Verification"),
+        (PURPOSE_PASSWORD_RESET, "Password Reset"),
+        (PURPOSE_PASSWORD_CHANGE, "Password Change"),
+    )
+
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="verification_codes",
+    )
+    email = models.EmailField(db_index=True)
+    purpose = models.CharField(max_length=20, choices=PURPOSE_CHOICES, db_index=True)
+    code_hash = models.CharField(max_length=128)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    expires_at = models.DateTimeField()
+    attempts = models.PositiveSmallIntegerField(default=0)
+    max_attempts = models.PositiveSmallIntegerField(default=5)
+    used_at = models.DateTimeField(null=True, blank=True)
+    invalidated_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(fields=["email", "purpose", "created_at"]),
+        ]
+
+    def __str__(self) -> str:  # pragma: no cover - display helper
+        return f"{self.get_purpose_display()} code for {self.email}"
+
+    @property
+    def is_active(self) -> bool:
+        return (
+            self.used_at is None
+            and self.invalidated_at is None
+            and self.attempts < self.max_attempts
+            and self.expires_at > timezone.now()
+        )
+
+
 __all__ = [
     "User",
     "PG",
@@ -307,5 +356,6 @@ __all__ = [
     "Booking",
     "StudentProfile",
     "Review",
+    "EmailVerificationCode",
     "add_months",
 ]

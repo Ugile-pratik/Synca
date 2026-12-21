@@ -1,0 +1,82 @@
+{% extends 'base.html' %}
+{% block title %}Verify Your Email - Synca{% endblock %}
+{% block meta_description %}Enter the 6-digit verification code sent to your email address to activate your Synca account.{% endblock %}
+
+{% block content %}
+<div class="hero-section">
+    <div class="container">
+        <h1 class="visually-hidden">Verify your Synca email</h1>
+        <div class="row justify-content-center">
+            <div class="col-md-6 col-lg-5">
+                <div class="card border-0 auth-card">
+                    <div class="card-body p-4 p-sm-5">
+                        <div class="text-center mb-4">
+                            <div class="feature-icon mb-3">
+                                <i class="bi bi-envelope-check fs-2" aria-hidden="true"></i>
+                            </div>
+                            <h2 class="h3 mb-1">Verify your email</h2>
+                            {% if verification_email %}
+                            <p class="text-muted mb-0">
+                                Enter the 6-digit code sent to <strong>{{ verification_email }}</strong>.
+                            </p>
+                            {% else %}
+                            <p class="text-muted mb-0">
+                                Enter your email address and the 6-digit code we sent you.
+                            </p>
+                            {% endif %}
+                        </div>
+
+                        <form method="POST" action="{% url 'verify_email' %}" class="needs-validation" novalidate>
+                            {% csrf_token %}
+                            <input type="hidden" name="action" value="verify">
+
+                            {% if not verification_email %}
+                            <div class="mb-3">
+                                <label for="{{ form.email.id_for_label }}" class="form-label">Email address</label>
+                                {{ form.email }}
+                                {% if form.email.errors %}
+                                <div class="invalid-feedback d-block">{{ form.email.errors|join:", " }}</div>
+                                {% endif %}
+                            </div>
+                            {% endif %}
+
+                            <div class="mb-4">
+                                <label for="{{ form.code.id_for_label }}" class="form-label">6-digit code</label>
+                                {{ form.code }}
+                                {% if form.code.errors %}
+                                <div class="invalid-feedback d-block">{{ form.code.errors|join:", " }}</div>
+                                {% else %}
+                                <div class="form-text">The code expires in 10 minutes and can only be used once.</div>
+                                {% endif %}
+                            </div>
+
+                            <button type="submit" class="btn btn-primary w-100 mb-3">
+                                Verify &amp; Activate Account
+                            </button>
+                        </form>
+
+                        <form method="POST" action="{% url 'verify_email' %}" class="text-center">
+                            {% csrf_token %}
+                            <input type="hidden" name="action" value="resend">
+                            {% if verification_email %}
+                            <input type="hidden" name="email" value="{{ verification_email }}">
+                            {% else %}
+                            <div class="mb-2">
+                                <input type="email" name="email" class="form-control form-control-sm" placeholder="Email address to resend code" required>
+                            </div>
+                            {% endif %}
+                            <button type="submit" class="btn btn-link btn-sm text-decoration-none p-0">
+                                Didn't get the email? Resend code
+                            </button>
+                        </form>
+
+                        <div class="text-center mt-3">
+                            <a class="small" href="{% url 'login' %}">Back to login</a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

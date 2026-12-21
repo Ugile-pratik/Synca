@@ -16,7 +16,10 @@
             <h1 class="mb-1">Owner Dashboard</h1>
             <p class="text-muted mb-0">Manage your properties and bookings</p>
         </div>
-        <div class="d-flex gap-2">
+        <div class="d-flex flex-wrap gap-2">
+            <a class="btn btn-outline-secondary" href="{% url 'change_password' %}">
+                <i class="bi bi-shield-lock me-2"></i> Change Password
+            </a>
             <a class="btn btn-outline-secondary" href="{% url 'owner_add_offline_booking' %}">
                 <i class="bi bi-person-plus me-2"></i> Add Offline Booking
             </a>

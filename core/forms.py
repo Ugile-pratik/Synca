@@ -5,6 +5,7 @@ from string import ascii_uppercase
 
 from django import forms
 from django.contrib.auth.forms import AuthenticationForm
+from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 
@@ -64,6 +65,17 @@ class RegisterForm(forms.ModelForm):
         password2 = cleaned_data.get("password2")
         if password1 and password2 and password1 != password2:
             self.add_error("password2", "Passwords do not match.")
+        if password1:
+            candidate = User(
+                username=cleaned_data.get("username") or "",
+                email=cleaned_data.get("email") or "",
+                first_name=cleaned_data.get("first_name") or "",
+                last_name=cleaned_data.get("last_name") or "",
+            )
+            try:
+                validate_password(password1, user=candidate)
+            except ValidationError as exc:
+                self.add_error("password1", exc)
         return cleaned_data
 
     def clean_contact_number(self):
@@ -78,6 +90,7 @@ class RegisterForm(forms.ModelForm):
     def save(self, commit: bool = True):
         user = super().save(commit=False)
         user.set_password(self.cleaned_data["password1"])
+        user.is_active = False
         user.gender = self.cleaned_data.get("gender") or None
         user.contact_number = self.cleaned_data.get("contact_number")
         profile_photo = self.cleaned_data.get("profile_photo")
@@ -91,13 +104,219 @@ class RegisterForm(forms.ModelForm):
 class EmailOrUsernameAuthenticationForm(AuthenticationForm):
     """Allow logging in with either a username or an email address."""
 
+    inactive_user: User | None = None
+
     def clean(self):
+        self.inactive_user = None
         identifier = (self.cleaned_data.get("username") or "").strip()
-        if identifier and not User.objects.filter(username=identifier).exists():
-            matched_user = User.objects.filter(email__iexact=identifier).first()
-            if matched_user:
-                self.cleaned_data["username"] = matched_user.username
+        matched_user = None
+        if identifier:
+            matched_user = User.objects.filter(username=identifier).first()
+            if not matched_user:
+                matched_user = User.objects.filter(email__iexact=identifier).first()
+                if matched_user:
+                    self.cleaned_data["username"] = matched_user.username
+        password = self.cleaned_data.get("password") or ""
+        if matched_user and not matched_user.is_active and password and matched_user.check_password(password):
+            self.inactive_user = matched_user
+            raise forms.ValidationError(
+                "Please verify your email address before logging in.",
+                code="inactive",
+            )
         return super().clean()
+
+
+class VerificationCodeForm(forms.Form):
+    """Validate a 6-digit numeric email verification code."""
+
+    code = forms.CharField(
+        label="Verification code",
+        max_length=6,
+        min_length=6,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control text-center fw-semibold",
+                "placeholder": "000000",
+                "inputmode": "numeric",
+                "autocomplete": "one-time-code",
+                "maxlength": "6",
+                "pattern": r"\d{6}",
+                "style": "letter-spacing: 0.35em; font-size: 1.25rem;",
+            }
+        ),
+    )
+
+    def clean_code(self):
+        raw = (self.cleaned_data.get("code") or "").strip()
+        if len(raw) != 6 or not raw.isascii() or not raw.isdigit():
+            raise forms.ValidationError("Enter the 6-digit verification code from your email.")
+        return raw
+
+
+class VerifyEmailForm(VerificationCodeForm):
+    """Verify a newly registered account email with a 6-digit code."""
+
+    email = forms.EmailField(
+        label="Email address",
+        required=False,
+        widget=forms.EmailInput(
+            attrs={
+                "class": "form-control",
+                "placeholder": "Email Address",
+                "autocomplete": "email",
+            }
+        ),
+    )
+
+    def __init__(self, *args, require_email: bool = False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["email"].required = require_email
+
+    def clean_email(self):
+        return (self.cleaned_data.get("email") or "").strip().lower()
+
+
+class ForgotPasswordRequestForm(forms.Form):
+    """Request a password reset verification code by email."""
+
+    email = forms.EmailField(
+        label="Email address",
+        widget=forms.EmailInput(
+            attrs={
+                "class": "form-control",
+                "placeholder": "Email Address",
+                "autocomplete": "email",
+            }
+        ),
+    )
+
+    def clean_email(self):
+        return (self.cleaned_data.get("email") or "").strip().lower()
+
+
+class SetNewPasswordForm(forms.Form):
+    """Set a new password after verifying a password reset code."""
+
+    new_password1 = forms.CharField(
+        label="New password",
+        widget=forms.PasswordInput(
+            attrs={
+                "class": "form-control",
+                "autocomplete": "new-password",
+                "placeholder": "New password",
+            }
+        ),
+    )
+    new_password2 = forms.CharField(
+        label="Confirm new password",
+        widget=forms.PasswordInput(
+            attrs={
+                "class": "form-control",
+                "autocomplete": "new-password",
+                "placeholder": "Confirm new password",
+            }
+        ),
+    )
+
+    def __init__(self, *args, user=None, **kwargs):
+        self.user = user
+        super().__init__(*args, **kwargs)
+
+    def clean(self):
+        cleaned_data = super().clean()
+        password1 = cleaned_data.get("new_password1")
+        password2 = cleaned_data.get("new_password2")
+        if password1 and password2 and password1 != password2:
+            self.add_error("new_password2", "The two password fields didn't match.")
+        if password1:
+            try:
+                validate_password(password1, user=self.user)
+            except ValidationError as exc:
+                self.add_error("new_password1", exc)
+        return cleaned_data
+
+
+class ChangePasswordCodeRequestForm(forms.Form):
+    """Verify current password before emailing a password change code."""
+
+    old_password = forms.CharField(
+        label="Current password",
+        widget=forms.PasswordInput(
+            attrs={
+                "class": "form-control",
+                "autocomplete": "current-password",
+                "placeholder": "Enter your current password",
+            }
+        ),
+    )
+
+    def __init__(self, *args, user=None, **kwargs):
+        self.user = user
+        super().__init__(*args, **kwargs)
+
+    def clean_old_password(self):
+        old_password = self.cleaned_data.get("old_password") or ""
+        if self.user is None or not self.user.check_password(old_password):
+            raise forms.ValidationError("Your current password was entered incorrectly.")
+        return old_password
+
+
+class ChangePasswordConfirmForm(VerificationCodeForm):
+    """Confirm password change with current password, emailed code, and validated new password."""
+
+    old_password = forms.CharField(
+        label="Current password",
+        widget=forms.PasswordInput(
+            attrs={
+                "class": "form-control",
+                "autocomplete": "current-password",
+                "placeholder": "Enter your current password",
+            }
+        ),
+    )
+    new_password1 = forms.CharField(
+        label="New password",
+        widget=forms.PasswordInput(
+            attrs={
+                "class": "form-control",
+                "autocomplete": "new-password",
+                "placeholder": "New password",
+            }
+        ),
+    )
+    new_password2 = forms.CharField(
+        label="Confirm new password",
+        widget=forms.PasswordInput(
+            attrs={
+                "class": "form-control",
+                "autocomplete": "new-password",
+                "placeholder": "Confirm new password",
+            }
+        ),
+    )
+
+    def __init__(self, *args, user=None, **kwargs):
+        self.user = user
+        super().__init__(*args, **kwargs)
+
+    def clean_old_password(self):
+        old_password = self.cleaned_data.get("old_password") or ""
+        if self.user is None or not self.user.check_password(old_password):
+            raise forms.ValidationError("Your current password was entered incorrectly.")
+        return old_password
+
+    def clean(self):
+        cleaned_data = super().clean()
+        password1 = cleaned_data.get("new_password1")
+        password2 = cleaned_data.get("new_password2")
+        if password1 and password2 and password1 != password2:
+            self.add_error("new_password2", "The two password fields didn't match.")
+        if password1:
+            try:
+                validate_password(password1, user=self.user)
+            except ValidationError as exc:
+                self.add_error("new_password1", exc)
+        return cleaned_data
 
 
 class MultiFileInput(forms.ClearableFileInput):
@@ -786,6 +1005,13 @@ class BookingRequestDatesForm(forms.ModelForm):
 
 __all__ = [
     "RegisterForm",
+    "EmailOrUsernameAuthenticationForm",
+    "VerificationCodeForm",
+    "VerifyEmailForm",
+    "ForgotPasswordRequestForm",
+    "SetNewPasswordForm",
+    "ChangePasswordCodeRequestForm",
+    "ChangePasswordConfirmForm",
     "OfflineBookingForm",
     "AddRoomForm",
     "AddBedForm",

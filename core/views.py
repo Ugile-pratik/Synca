@@ -4,11 +4,14 @@ import json
 from decimal import Decimal
 from urllib.parse import urlsplit
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import login, logout, update_session_auth_hash
+from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse_lazy
+from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views import View
@@ -18,17 +21,27 @@ from .decorators import owner_required, student_required
 from .forms import (
     AMENITY_CHOICES,
     BookingRequestDatesForm,
+    ChangePasswordCodeRequestForm,
+    ChangePasswordConfirmForm,
     EmailOrUsernameAuthenticationForm,
+    ForgotPasswordRequestForm,
     OfflineBookingForm,
     PropertyForm,
     RegisterForm,
+    SetNewPasswordForm,
+    VerificationCodeForm,
+    VerifyEmailForm,
 )
-from .models import Bed, Booking, PG, Room, add_months
+from .models import Bed, Booking, EmailVerificationCode, PG, Room, User, add_months
 from .services import (
     BedAvailabilityService,
     BookingMutationService,
     BookingRequestService,
     BookingSuccessService,
+    EmailSendError,
+    EmailVerificationService,
+    OTPInvalidError,
+    OTPRateLimitError,
     OfflineBookingService,
     OwnerBookingActionService,
     OwnerDashboardService,
@@ -197,14 +210,8 @@ class StudentProfileView(TemplateView):
                 return redirect("student_profile")
             messages.error(request, "Please correct the highlighted errors and try again.")
         elif form_type == "password":
-            success, password_form, updated_user = self.service.update_password(request.POST)
-            user_form = self.service.user_form()
-            profile_form = self.service.profile_form()
-            if success:
-                update_session_auth_hash(request, updated_user)
-                messages.success(request, "Password updated successfully.")
-                return redirect("student_profile")
-            messages.error(request, "Please fix the errors in the password form and resubmit.")
+            messages.info(request, "Password changes require email verification. Please continue below.")
+            return redirect("change_password")
         else:
             user_form = self.service.user_form()
             profile_form = self.service.profile_form()
@@ -623,6 +630,13 @@ class LoginView(FormView):
         return super().form_valid(form)
 
     def form_invalid(self, form):
+        if getattr(form, "inactive_user", None) is not None:
+            self.request.session["pending_verification_email"] = form.inactive_user.email.strip().lower()
+            messages.warning(
+                self.request,
+                "Please verify your email address before logging in.",
+            )
+            return redirect("verify_email")
         messages.error(self.request, "Invalid username or password.")
         return self.render_to_response(self.get_context_data(form=form))
 
@@ -639,16 +653,340 @@ class LogoutView(RedirectView):
 class RegisterView(FormView):
     template_name = "auth/register.html"
     form_class = RegisterForm
-    success_url = reverse_lazy("login")
+    success_url = reverse_lazy("verify_email")
 
     def form_valid(self, form):
-        form.save()
-        messages.success(self.request, "Registration successful. Please log in.")
-        return super().form_valid(form)
+        user = form.save()
+        self.request.session["pending_verification_email"] = user.email.strip().lower()
+        try:
+            EmailVerificationService.issue_and_send(
+                email=user.email,
+                purpose=EmailVerificationCode.PURPOSE_REGISTER,
+                user=user,
+            )
+        except EmailSendError as exc:
+            messages.error(
+                self.request,
+                f"{exc} Your account was created — click Resend code once email delivery is ready.",
+            )
+        except OTPRateLimitError as exc:
+            messages.warning(self.request, str(exc))
+        else:
+            messages.success(
+                self.request,
+                "We sent a 6-digit verification code to your email. Enter it below to activate your account.",
+            )
+        return redirect("verify_email")
 
     def form_invalid(self, form):
         messages.error(self.request, "Please correct the highlighted errors.")
         return self.render_to_response(self.get_context_data(form=form))
+
+
+class VerifyEmailView(TemplateView):
+    template_name = "auth/verify_email.html"
+    SESSION_KEY = "pending_verification_email"
+
+    def _session_email(self) -> str:
+        return (self.request.session.get(self.SESSION_KEY) or "").strip().lower()
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        email = self._session_email()
+        form = kwargs.get("form")
+        if form is None:
+            form = VerifyEmailForm(require_email=not email, initial={"email": email})
+        context.update({"form": form, "verification_email": email})
+        return context
+
+    def post(self, request, *args, **kwargs):
+        action = request.POST.get("action", "verify")
+        session_email = self._session_email()
+        submitted_email = (request.POST.get("email") or "").strip().lower()
+        email = session_email or submitted_email
+
+        if action == "resend":
+            if not email:
+                messages.error(request, "Please enter the email address you registered with.")
+                return redirect("verify_email")
+            request.session[self.SESSION_KEY] = email
+            user = User.objects.filter(email__iexact=email, is_active=False).first()
+            if user is not None:
+                try:
+                    EmailVerificationService.issue_and_send(
+                        email=user.email,
+                        purpose=EmailVerificationCode.PURPOSE_REGISTER,
+                        user=user,
+                    )
+                except EmailSendError as exc:
+                    messages.error(request, str(exc))
+                    return redirect("verify_email")
+                except OTPRateLimitError as exc:
+                    messages.warning(request, str(exc))
+                    return redirect("verify_email")
+            messages.success(
+                request,
+                "If an unverified account exists for that email, a new verification code has been sent.",
+            )
+            return redirect("verify_email")
+
+        form = VerifyEmailForm(request.POST, require_email=not session_email)
+        if not form.is_valid():
+            return self.render_to_response(self.get_context_data(form=form))
+
+        target_email = session_email or form.cleaned_data.get("email") or ""
+        try:
+            record = EmailVerificationService.verify_code(
+                email=target_email,
+                purpose=EmailVerificationCode.PURPOSE_REGISTER,
+                code=form.cleaned_data["code"],
+                consume=True,
+            )
+        except OTPInvalidError as exc:
+            form.add_error("code", str(exc))
+            return self.render_to_response(self.get_context_data(form=form))
+
+        user = record.user or User.objects.filter(email__iexact=target_email).first()
+        if user is None:
+            form.add_error("code", "Unable to activate this account. Please register again.")
+            return self.render_to_response(self.get_context_data(form=form))
+
+        if not user.is_active:
+            user.is_active = True
+            user.save(update_fields=["is_active"])
+        request.session.pop(self.SESSION_KEY, None)
+        messages.success(request, "Your email is verified! You can now log in.")
+        return redirect("login")
+
+
+FORGOT_PASSWORD_GENERIC_MESSAGE = (
+    "If an account exists for that email address, we've sent a 6-digit verification code."
+)
+
+
+class ForgotPasswordRequestView(FormView):
+    template_name = "auth/password_reset.html"
+    form_class = ForgotPasswordRequestForm
+    success_url = reverse_lazy("password_reset_verify")
+
+    def form_valid(self, form):
+        email = form.cleaned_data["email"]
+        self.request.session["password_reset_email"] = email
+        self.request.session.pop("password_reset_verified", None)
+
+        user = User.objects.filter(email__iexact=email, is_active=True).first()
+        if user is not None:
+            try:
+                EmailVerificationService.issue_and_send(
+                    email=user.email,
+                    purpose=EmailVerificationCode.PURPOSE_PASSWORD_RESET,
+                    user=user,
+                )
+            except EmailSendError as exc:
+                messages.error(self.request, f"{exc} You can try resending the code below.")
+                return redirect("password_reset_verify")
+            except OTPRateLimitError:
+                # Keep the response identical to avoid leaking whether the email is registered.
+                pass
+
+        messages.success(self.request, FORGOT_PASSWORD_GENERIC_MESSAGE)
+        return redirect("password_reset_verify")
+
+
+class ForgotPasswordVerifyCodeView(TemplateView):
+    template_name = "auth/password_reset_verify.html"
+    EMAIL_SESSION_KEY = "password_reset_email"
+    VERIFIED_SESSION_KEY = "password_reset_verified"
+
+    def dispatch(self, request, *args, **kwargs):
+        self.reset_email = (request.session.get(self.EMAIL_SESSION_KEY) or "").strip().lower()
+        if not self.reset_email:
+            messages.info(request, "Please enter your email address first.")
+            return redirect("password_reset")
+        return super().dispatch(request, *args, **kwargs)
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        form = kwargs.get("form") or VerificationCodeForm()
+        context.update({"form": form, "reset_email": self.reset_email})
+        return context
+
+    def post(self, request, *args, **kwargs):
+        if request.POST.get("action") == "resend":
+            user = User.objects.filter(email__iexact=self.reset_email, is_active=True).first()
+            if user is not None:
+                try:
+                    EmailVerificationService.issue_and_send(
+                        email=user.email,
+                        purpose=EmailVerificationCode.PURPOSE_PASSWORD_RESET,
+                        user=user,
+                    )
+                except EmailSendError as exc:
+                    messages.error(request, str(exc))
+                    return redirect("password_reset_verify")
+                except OTPRateLimitError:
+                    pass
+            messages.success(request, FORGOT_PASSWORD_GENERIC_MESSAGE)
+            return redirect("password_reset_verify")
+
+        form = VerificationCodeForm(request.POST)
+        if not form.is_valid():
+            return self.render_to_response(self.get_context_data(form=form))
+
+        try:
+            record = EmailVerificationService.verify_code(
+                email=self.reset_email,
+                purpose=EmailVerificationCode.PURPOSE_PASSWORD_RESET,
+                code=form.cleaned_data["code"],
+                consume=True,
+            )
+        except OTPInvalidError as exc:
+            form.add_error("code", str(exc))
+            return self.render_to_response(self.get_context_data(form=form))
+
+        user = record.user or User.objects.filter(email__iexact=self.reset_email, is_active=True).first()
+        if user is None:
+            form.add_error("code", "Invalid verification code. Please request a new code.")
+            return self.render_to_response(self.get_context_data(form=form))
+
+        request.session[self.VERIFIED_SESSION_KEY] = {
+            "user_id": user.id,
+            "email": self.reset_email,
+            "verified_at": int(timezone.now().timestamp()),
+        }
+        messages.success(request, "Code verified. Choose a new password below.")
+        return redirect("password_reset_confirm_code")
+
+
+class ForgotPasswordSetNewView(TemplateView):
+    template_name = "auth/password_reset_new.html"
+    EMAIL_SESSION_KEY = "password_reset_email"
+    VERIFIED_SESSION_KEY = "password_reset_verified"
+
+    def _get_verified_user(self):
+        grant = self.request.session.get(self.VERIFIED_SESSION_KEY)
+        if not isinstance(grant, dict):
+            return None
+        verified_at = grant.get("verified_at")
+        max_age = int(getattr(settings, "EMAIL_OTP_EXPIRY_MINUTES", 10)) * 60
+        if not isinstance(verified_at, int) or int(timezone.now().timestamp()) - verified_at > max_age:
+            return None
+        user_id = grant.get("user_id")
+        if not user_id:
+            return None
+        return User.objects.filter(id=user_id, is_active=True).first()
+
+    def dispatch(self, request, *args, **kwargs):
+        self.reset_user = self._get_verified_user()
+        if self.reset_user is None:
+            request.session.pop(self.VERIFIED_SESSION_KEY, None)
+            messages.error(request, "Your reset session expired. Please request a new verification code.")
+            return redirect("password_reset")
+        return super().dispatch(request, *args, **kwargs)
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        form = kwargs.get("form") or SetNewPasswordForm(user=self.reset_user)
+        context.update({"form": form})
+        return context
+
+    def post(self, request, *args, **kwargs):
+        form = SetNewPasswordForm(request.POST, user=self.reset_user)
+        if not form.is_valid():
+            return self.render_to_response(self.get_context_data(form=form))
+
+        self.reset_user.set_password(form.cleaned_data["new_password1"])
+        self.reset_user.save(update_fields=["password"])
+        request.session.pop(self.VERIFIED_SESSION_KEY, None)
+        request.session.pop(self.EMAIL_SESSION_KEY, None)
+        messages.success(request, "Your password has been reset. You can now log in.")
+        return redirect("login")
+
+
+@method_decorator(login_required(login_url="login"), name="dispatch")
+class ChangePasswordCodeView(TemplateView):
+    template_name = "auth/change_password.html"
+    SESSION_KEY = "password_change_code_sent"
+
+    def _back_url_name(self) -> str:
+        return "owner_dashboard" if getattr(self.request.user, "user_type", "") == "owner" else "student_profile"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        code_sent = bool(self.request.session.get(self.SESSION_KEY))
+        request_form = kwargs.get("request_form") or ChangePasswordCodeRequestForm(user=self.request.user)
+        confirm_form = kwargs.get("confirm_form") or ChangePasswordConfirmForm(user=self.request.user)
+        context.update(
+            {
+                "code_sent": code_sent,
+                "request_form": request_form,
+                "confirm_form": confirm_form,
+                "back_url_name": self._back_url_name(),
+            }
+        )
+        return context
+
+    def post(self, request, *args, **kwargs):
+        action = request.POST.get("action", "send_code")
+        if action in {"send_code", "resend"}:
+            if action == "resend":
+                if not request.session.get(self.SESSION_KEY):
+                    messages.error(request, "Please confirm your current password first.")
+                    return redirect("change_password")
+            else:
+                request_form = ChangePasswordCodeRequestForm(request.POST, user=request.user)
+                if not request_form.is_valid():
+                    return self.render_to_response(self.get_context_data(request_form=request_form))
+
+            if not request.user.email:
+                messages.error(request, "No email address is set on your account.")
+                return redirect("change_password")
+
+            try:
+                EmailVerificationService.issue_and_send(
+                    email=request.user.email,
+                    purpose=EmailVerificationCode.PURPOSE_PASSWORD_CHANGE,
+                    user=request.user,
+                )
+            except EmailSendError as exc:
+                request.session[self.SESSION_KEY] = True
+                messages.error(request, f"{exc} Please click Resend code to try again.")
+                return redirect("change_password")
+            except OTPRateLimitError as exc:
+                request.session[self.SESSION_KEY] = True
+                messages.warning(request, str(exc))
+                return redirect("change_password")
+
+            request.session[self.SESSION_KEY] = True
+            messages.success(
+                request,
+                f"We sent a 6-digit verification code to {request.user.email}.",
+            )
+            return redirect("change_password")
+
+        confirm_form = ChangePasswordConfirmForm(request.POST, user=request.user)
+        if not confirm_form.is_valid():
+            request.session[self.SESSION_KEY] = True
+            return self.render_to_response(self.get_context_data(confirm_form=confirm_form))
+
+        try:
+            EmailVerificationService.verify_code(
+                email=request.user.email,
+                purpose=EmailVerificationCode.PURPOSE_PASSWORD_CHANGE,
+                code=confirm_form.cleaned_data["code"],
+                consume=True,
+            )
+        except OTPInvalidError as exc:
+            confirm_form.add_error("code", str(exc))
+            request.session[self.SESSION_KEY] = True
+            return self.render_to_response(self.get_context_data(confirm_form=confirm_form))
+
+        request.user.set_password(confirm_form.cleaned_data["new_password1"])
+        request.user.save(update_fields=["password"])
+        update_session_auth_hash(request, request.user)
+        request.session.pop(self.SESSION_KEY, None)
+        messages.success(request, "Your password has been updated successfully.")
+        return redirect(self._back_url_name())
 
 
 class PGDetailView(DetailView):
@@ -749,5 +1087,10 @@ __all__ = [
     "LoginView",
     "LogoutView",
     "RegisterView",
+    "VerifyEmailView",
+    "ForgotPasswordRequestView",
+    "ForgotPasswordVerifyCodeView",
+    "ForgotPasswordSetNewView",
+    "ChangePasswordCodeView",
     "PGDetailView",
 ]

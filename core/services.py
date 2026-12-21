@@ -3,8 +3,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+import hashlib
+import hmac
+import json
+import logging
+import secrets
 from typing import TYPE_CHECKING, Any, Iterable
+import urllib.error
+import urllib.request
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.forms import PasswordChangeForm
 from django.db import transaction
@@ -19,12 +27,22 @@ from .forms import (
     StudentBasicForm,
     StudentProfileForm,
 )
-from .models import Bed, Booking, PG, Review, Room, StudentProfile, add_months
+from .models import (
+    Bed,
+    Booking,
+    EmailVerificationCode,
+    PG,
+    Review,
+    Room,
+    StudentProfile,
+    add_months,
+)
 
 if TYPE_CHECKING:  # pragma: no cover - static type hints only
     from .models import User as UserType
 
 User = get_user_model()
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -105,6 +123,300 @@ def release_expired_bookings(*, pg: PG | None = None, owner=None, bed: Bed | Non
         if booking.refresh_status(persist=True) == "completed" and previous_status != "completed":
             completed_count += 1
     return completed_count
+
+
+# ---------------------------------------------------------------------------
+# Transactional email (Brevo HTTPS API) & verification codes
+# ---------------------------------------------------------------------------
+
+
+class EmailSendError(RuntimeError):
+    """Raised when sending a transactional email fails."""
+
+
+class OTPError(ValueError):
+    """Base error for verification code operations."""
+
+
+class OTPInvalidError(OTPError):
+    """Raised when a verification code is missing, wrong, expired, or locked."""
+
+
+class OTPRateLimitError(OTPError):
+    """Raised when resend cooldown or hourly rate limit is exceeded."""
+
+
+def send_transactional_email(
+    *,
+    to_email: str,
+    subject: str,
+    text_body: str,
+    html_body: str | None = None,
+) -> None:
+    """Send an email via Brevo's HTTPS API, or print to console in local DEBUG without a key."""
+
+    api_key = (getattr(settings, "BREVO_API_KEY", "") or "").strip()
+    sender_email = (getattr(settings, "DEFAULT_FROM_EMAIL", "") or "no-reply@synca.local").strip()
+    sender_name = (getattr(settings, "BREVO_SENDER_NAME", "") or "Synca").strip()
+
+    if not api_key:
+        if getattr(settings, "DEBUG", False):
+            print(
+                "\n"
+                "--- [Synca Dev Email (no BREVO_API_KEY configured)] ---\n"
+                f"From: {sender_name} <{sender_email}>\n"
+                f"To: {to_email}\n"
+                f"Subject: {subject}\n\n"
+                f"{text_body}\n"
+                "-------------------------------------------------------\n"
+            )
+            return
+        raise EmailSendError("Email delivery is not configured. Please try again later.")
+
+    payload: dict[str, Any] = {
+        "sender": {"name": sender_name, "email": sender_email},
+        "to": [{"email": to_email}],
+        "subject": subject,
+        "textContent": text_body,
+    }
+    if html_body:
+        payload["htmlContent"] = html_body
+
+    url = getattr(settings, "BREVO_API_URL", "https://api.brevo.com/v3/smtp/email")
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "api-key": api_key,
+            "content-type": "application/json",
+            "accept": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            status_code = getattr(response, "status", 200)
+            if status_code < 200 or status_code >= 300:
+                logger.error("Brevo API returned unexpected HTTP status %s", status_code)
+                raise EmailSendError("Could not send the verification email. Please try again.")
+    except urllib.error.HTTPError as exc:
+        try:
+            detail = exc.read().decode("utf-8", "replace")[:300]
+        except Exception:  # pragma: no cover - defensive read
+            detail = str(exc.reason)
+        logger.error("Brevo API HTTP %s error: %s", exc.code, detail)
+        raise EmailSendError("Could not send the verification email. Please try again.") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        logger.error("Brevo API network error: %s", exc)
+        raise EmailSendError("Could not send the verification email. Please try again.") from exc
+
+
+class EmailVerificationService:
+    """Issues, emails, and verifies single-use hashed 6-digit verification codes."""
+
+    PURPOSE_SUBJECTS = {
+        EmailVerificationCode.PURPOSE_REGISTER: "Verify your Synca account",
+        EmailVerificationCode.PURPOSE_PASSWORD_RESET: "Reset your Synca password",
+        EmailVerificationCode.PURPOSE_PASSWORD_CHANGE: "Confirm your Synca password change",
+    }
+
+    PURPOSE_DESCRIPTIONS = {
+        EmailVerificationCode.PURPOSE_REGISTER: "verify your email address and activate your Synca account",
+        EmailVerificationCode.PURPOSE_PASSWORD_RESET: "reset your Synca account password",
+        EmailVerificationCode.PURPOSE_PASSWORD_CHANGE: "confirm changing your Synca account password",
+    }
+
+    @staticmethod
+    def normalize_email(email: str | None) -> str:
+        return (email or "").strip().lower()
+
+    @staticmethod
+    def generate_code() -> str:
+        return f"{secrets.randbelow(1_000_000):06d}"
+
+    @classmethod
+    def hash_code(cls, *, email: str, purpose: str, code: str) -> str:
+        normalized_email = cls.normalize_email(email)
+        message = f"{purpose}:{normalized_email}:{code}".encode("utf-8")
+        key = settings.SECRET_KEY.encode("utf-8")
+        return hmac.new(key, message, hashlib.sha256).hexdigest()
+
+    @classmethod
+    def expiry_minutes(cls) -> int:
+        return int(getattr(settings, "EMAIL_OTP_EXPIRY_MINUTES", 10))
+
+    @classmethod
+    def max_attempts(cls) -> int:
+        return int(getattr(settings, "EMAIL_OTP_MAX_ATTEMPTS", 5))
+
+    @classmethod
+    def resend_cooldown_seconds(cls) -> int:
+        return int(getattr(settings, "EMAIL_OTP_RESEND_COOLDOWN_SECONDS", 60))
+
+    @classmethod
+    def max_per_hour(cls) -> int:
+        return int(getattr(settings, "EMAIL_OTP_MAX_PER_HOUR", 5))
+
+    @classmethod
+    def issue_and_send(
+        cls,
+        *,
+        email: str,
+        purpose: str,
+        user=None,
+    ) -> EmailVerificationCode:
+        normalized_email = cls.normalize_email(email)
+        if not normalized_email:
+            raise OTPError("A valid email address is required.")
+        if purpose not in cls.PURPOSE_SUBJECTS:
+            raise OTPError("Invalid verification purpose.")
+
+        now = timezone.now()
+        one_hour_ago = now - timedelta(hours=1)
+        cooldown_seconds = cls.resend_cooldown_seconds()
+        cooldown_cutoff = now - timedelta(seconds=cooldown_seconds)
+        max_per_hour = cls.max_per_hour()
+        expiry_minutes = cls.expiry_minutes()
+
+        with transaction.atomic():
+            hourly_count = EmailVerificationCode.objects.filter(
+                email=normalized_email,
+                created_at__gte=one_hour_ago,
+            ).count()
+            if hourly_count >= max_per_hour:
+                raise OTPRateLimitError(
+                    "Too many verification code requests for this email. Please try again in an hour."
+                )
+
+            recent_code = (
+                EmailVerificationCode.objects.filter(
+                    email=normalized_email,
+                    purpose=purpose,
+                    created_at__gte=cooldown_cutoff,
+                )
+                .order_by("-created_at")
+                .first()
+            )
+            if recent_code is not None:
+                elapsed = (now - recent_code.created_at).total_seconds()
+                wait_seconds = max(1, int(cooldown_seconds - elapsed + 0.999))
+                raise OTPRateLimitError(
+                    f"Please wait {wait_seconds} second{'s' if wait_seconds != 1 else ''} before requesting another code."
+                )
+
+            EmailVerificationCode.objects.filter(
+                email=normalized_email,
+                purpose=purpose,
+                used_at__isnull=True,
+                invalidated_at__isnull=True,
+            ).update(invalidated_at=now)
+
+            raw_code = cls.generate_code()
+            code_hash = cls.hash_code(email=normalized_email, purpose=purpose, code=raw_code)
+            record = EmailVerificationCode.objects.create(
+                user=user,
+                email=normalized_email,
+                purpose=purpose,
+                code_hash=code_hash,
+                expires_at=now + timedelta(minutes=expiry_minutes),
+                max_attempts=cls.max_attempts(),
+            )
+
+        subject = cls.PURPOSE_SUBJECTS[purpose]
+        action_text = cls.PURPOSE_DESCRIPTIONS[purpose]
+        text_body = (
+            f"Your Synca verification code is: {raw_code}\n\n"
+            f"Use this 6-digit code to {action_text}.\n"
+            f"This code expires in {expiry_minutes} minutes and can only be used once.\n\n"
+            "If you did not request this code, you can safely ignore this email."
+        )
+        html_body = (
+            f"<p>Use this 6-digit code to {action_text}:</p>"
+            f"<p style=\"font-size:28px;font-weight:700;letter-spacing:6px;margin:16px 0;\">{raw_code}</p>"
+            f"<p>This code expires in {expiry_minutes} minutes and can only be used once.</p>"
+            "<p style=\"color:#64748b;font-size:13px;\">"
+            "If you did not request this code, you can safely ignore this email.</p>"
+        )
+
+        try:
+            send_transactional_email(
+                to_email=normalized_email,
+                subject=subject,
+                text_body=text_body,
+                html_body=html_body,
+            )
+        except EmailSendError:
+            record.delete()
+            raise
+
+        return record
+
+    @classmethod
+    def verify_code(
+        cls,
+        *,
+        email: str,
+        purpose: str,
+        code: str,
+        consume: bool = True,
+    ) -> EmailVerificationCode:
+        normalized_email = cls.normalize_email(email)
+        submitted = (code or "").strip()
+        if len(submitted) != 6 or not submitted.isascii() or not submitted.isdigit():
+            raise OTPInvalidError("Enter a valid 6-digit verification code.")
+
+        now = timezone.now()
+        error_message: str | None = None
+        verified_record: EmailVerificationCode | None = None
+
+        with transaction.atomic():
+            record = (
+                EmailVerificationCode.objects.select_for_update()
+                .filter(
+                    email=normalized_email,
+                    purpose=purpose,
+                    used_at__isnull=True,
+                    invalidated_at__isnull=True,
+                )
+                .order_by("-created_at", "-id")
+                .first()
+            )
+            if record is None:
+                error_message = "No active verification code found. Please request a new code."
+            elif record.expires_at <= now:
+                record.invalidated_at = now
+                record.save(update_fields=["invalidated_at"])
+                error_message = "This verification code has expired. Please request a new code."
+            elif record.attempts >= record.max_attempts:
+                record.invalidated_at = now
+                record.save(update_fields=["invalidated_at"])
+                error_message = "Too many incorrect attempts. Please request a new code."
+            else:
+                expected_hash = cls.hash_code(email=normalized_email, purpose=purpose, code=submitted)
+                if not hmac.compare_digest(record.code_hash, expected_hash):
+                    record.attempts += 1
+                    update_fields = ["attempts"]
+                    if record.attempts >= record.max_attempts:
+                        record.invalidated_at = now
+                        update_fields.append("invalidated_at")
+                        error_message = "Too many incorrect attempts. Please request a new code."
+                    else:
+                        remaining = record.max_attempts - record.attempts
+                        error_message = (
+                            f"Invalid verification code. {remaining} attempt"
+                            f"{'s' if remaining != 1 else ''} remaining."
+                        )
+                    record.save(update_fields=update_fields)
+                else:
+                    if consume:
+                        record.used_at = now
+                        record.save(update_fields=["used_at"])
+                    verified_record = record
+
+        if error_message is not None:
+            raise OTPInvalidError(error_message)
+        assert verified_record is not None
+        return verified_record
 
 
 # ---------------------------------------------------------------------------
@@ -941,6 +1253,12 @@ class BedAvailabilityService:
 
 
 __all__ = [
+    "EmailSendError",
+    "OTPError",
+    "OTPInvalidError",
+    "OTPRateLimitError",
+    "send_transactional_email",
+    "EmailVerificationService",
     "PGEligibilityError",
     "validate_pg_gender_eligibility",
     "release_expired_bookings",

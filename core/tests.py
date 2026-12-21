@@ -1,22 +1,32 @@
 from __future__ import annotations
 
+import io
 import json
+import re
+from contextlib import redirect_stdout
 from datetime import date, timedelta
 from decimal import Decimal
+import urllib.error
+from unittest.mock import MagicMock, patch
 
 from django.contrib.messages import constants as message_constants
-from django.test import TestCase
-from django.urls import reverse
+from django.test import TestCase, override_settings
+from django.urls import NoReverseMatch, reverse
 from django.utils import timezone
 
 from .forms import OfflineBookingForm, PropertyForm
-from .models import PG, Bed, Booking, Room, User
+from .models import PG, Bed, Booking, EmailVerificationCode, Room, User
 from .services import (
     BookingMutationService,
     BookingRequestService,
+    EmailSendError,
+    EmailVerificationService,
+    OTPInvalidError,
+    OTPRateLimitError,
     OfflineBookingService,
     OwnerBookingActionService,
     PGEligibilityError,
+    send_transactional_email,
 )
 
 
@@ -724,3 +734,447 @@ class PrivacyBookingRulesAndStaleDataTests(TestCase):
         self.assertContains(post_resp, "check-out date has already passed")
         booking.refresh_from_db()
         self.assertEqual(booking.status, "pending")
+
+
+class EmailVerificationCodeTests(TestCase):
+    def setUp(self) -> None:
+        self.student = User.objects.create_user(
+            username="otp_student",
+            email="otp_student@example.com",
+            password="InitialStrongPassword!9",
+            user_type="student",
+            is_active=True,
+        )
+        self.owner = User.objects.create_user(
+            username="otp_owner",
+            email="otp_owner@example.com",
+            password="OwnerStrongPassword!9",
+            user_type="owner",
+            is_active=True,
+        )
+
+    @staticmethod
+    def _extract_code(mock_send: MagicMock) -> str:
+        text_body = mock_send.call_args.kwargs["text_body"]
+        match = re.search(r"\b(\d{6})\b", text_body)
+        assert match is not None, f"No 6-digit code found in email body: {text_body}"
+        return match.group(1)
+
+    @override_settings(
+        BREVO_API_KEY="test-brevo-key",
+        BREVO_API_URL="https://api.brevo.com/v3/smtp/email",
+        DEFAULT_FROM_EMAIL="noreply@synca.test",
+        BREVO_SENDER_NAME="Synca",
+    )
+    def test_brevo_https_api_sender_payload_and_errors(self) -> None:
+        fake_response = MagicMock()
+        fake_response.status = 201
+        fake_response.__enter__.return_value = fake_response
+        fake_response.__exit__.return_value = False
+
+        with patch("core.services.urllib.request.urlopen", return_value=fake_response) as mock_open:
+            send_transactional_email(
+                to_email="user@example.com",
+                subject="Verify",
+                text_body="Code 123456",
+                html_body="<p>Code 123456</p>",
+            )
+            req = mock_open.call_args.args[0]
+            self.assertEqual(req.full_url, "https://api.brevo.com/v3/smtp/email")
+            self.assertEqual(req.get_method(), "POST")
+            self.assertEqual(req.headers["Api-key"], "test-brevo-key")
+            body = json.loads(req.data.decode("utf-8"))
+            self.assertEqual(body["sender"]["email"], "noreply@synca.test")
+            self.assertEqual(body["to"], [{"email": "user@example.com"}])
+            self.assertEqual(body["subject"], "Verify")
+            self.assertEqual(body["textContent"], "Code 123456")
+
+        with patch(
+            "core.services.urllib.request.urlopen",
+            side_effect=urllib.error.HTTPError(
+                url="https://api.brevo.com/v3/smtp/email",
+                code=500,
+                msg="Server Error",
+                hdrs=None,
+                fp=io.BytesIO(b"error"),
+            ),
+        ):
+            with self.assertRaises(EmailSendError):
+                send_transactional_email(
+                    to_email="user@example.com",
+                    subject="Verify",
+                    text_body="Code 123456",
+                )
+
+    @override_settings(BREVO_API_KEY="", DEBUG=True)
+    def test_console_fallback_in_debug_without_brevo_key(self) -> None:
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            send_transactional_email(
+                to_email="dev@example.com",
+                subject="Dev OTP",
+                text_body="Your code is 654321",
+            )
+        output = buf.getvalue()
+        self.assertIn("dev@example.com", output)
+        self.assertIn("654321", output)
+
+    @override_settings(BREVO_API_KEY="", DEBUG=False)
+    def test_missing_brevo_key_outside_debug_raises(self) -> None:
+        with self.assertRaises(EmailSendError):
+            send_transactional_email(
+                to_email="prod@example.com",
+                subject="OTP",
+                text_body="Your code is 654321",
+            )
+
+    def test_registration_creates_inactive_user_and_activates_after_code(self) -> None:
+        with patch("core.services.send_transactional_email") as mock_send:
+            # Weak password rejected by Django validators
+            weak_resp = self.client.post(
+                reverse("register"),
+                {
+                    "username": "weak_user",
+                    "email": "weak@example.com",
+                    "first_name": "Weak",
+                    "last_name": "Pass",
+                    "age": "21",
+                    "contact_number": "9876543210",
+                    "user_type": "student",
+                    "occupation": "student",
+                    "password1": "12345678",
+                    "password2": "12345678",
+                },
+            )
+            self.assertEqual(weak_resp.status_code, 200)
+            self.assertFalse(User.objects.filter(email="weak@example.com").exists())
+            mock_send.assert_not_called()
+
+            # Valid registration creates inactive account and emails code
+            reg_resp = self.client.post(
+                reverse("register"),
+                {
+                    "username": "new_verified",
+                    "email": "new_verified@example.com",
+                    "first_name": "Maya",
+                    "last_name": "Singh",
+                    "age": "21",
+                    "contact_number": "9876543210",
+                    "user_type": "student",
+                    "occupation": "student",
+                    "password1": "Str0ng!Pass#2026",
+                    "password2": "Str0ng!Pass#2026",
+                },
+            )
+            self.assertRedirects(reg_resp, reverse("verify_email"))
+            user = User.objects.get(email="new_verified@example.com")
+            self.assertFalse(user.is_active)
+
+            # Code is hashed only (never plaintext in DB)
+            code = self._extract_code(mock_send)
+            record = EmailVerificationCode.objects.get(user=user)
+            self.assertNotEqual(record.code_hash, code)
+            self.assertNotIn(code, record.code_hash)
+
+            # Login blocked before activation
+            login_resp = self.client.post(
+                reverse("login"),
+                {"username": "new_verified@example.com", "password": "Str0ng!Pass#2026"},
+            )
+            self.assertRedirects(login_resp, reverse("verify_email"))
+
+            # Wrong code rejected
+            wrong_code = "000000" if code != "000000" else "111111"
+            bad_verify = self.client.post(
+                reverse("verify_email"),
+                {"action": "verify", "code": wrong_code},
+            )
+            self.assertEqual(bad_verify.status_code, 200)
+            user.refresh_from_db()
+            self.assertFalse(user.is_active)
+
+            # Correct code activates user
+            ok_verify = self.client.post(
+                reverse("verify_email"),
+                {"action": "verify", "code": code},
+            )
+            self.assertRedirects(ok_verify, reverse("login"))
+            user.refresh_from_db()
+            self.assertTrue(user.is_active)
+
+            # Code cannot be reused
+            with self.assertRaises(OTPInvalidError):
+                EmailVerificationService.verify_code(
+                    email=user.email,
+                    purpose=EmailVerificationCode.PURPOSE_REGISTER,
+                    code=code,
+                )
+
+            # Activated user can now log in
+            ok_login = self.client.post(
+                reverse("login"),
+                {"username": "new_verified@example.com", "password": "Str0ng!Pass#2026"},
+            )
+            self.assertRedirects(ok_login, reverse("home"))
+
+        # Existing accounts remain active
+        self.student.refresh_from_db()
+        self.assertTrue(self.student.is_active)
+
+    def test_forgot_password_code_flow_and_no_email_enumeration(self) -> None:
+        # Old link-based reset URLs are replaced/removed
+        for removed in ("password_reset_done", "password_reset_confirm", "password_reset_complete"):
+            with self.assertRaises(NoReverseMatch):
+                reverse(removed)
+
+        generic_msg = "If an account exists for that email address, we&#x27;ve sent a 6-digit verification code."
+
+        with patch("core.services.send_transactional_email") as mock_send:
+            # Unregistered email gets identical message and no email sent
+            resp_unknown = self.client.post(
+                reverse("password_reset"),
+                {"email": "nobody@example.com"},
+                follow=True,
+            )
+            self.assertRedirects(resp_unknown, reverse("password_reset_verify"))
+            self.assertContains(resp_unknown, generic_msg)
+            mock_send.assert_not_called()
+
+            # Registered email gets identical message and receives code
+            resp_known = self.client.post(
+                reverse("password_reset"),
+                {"email": self.student.email},
+                follow=True,
+            )
+            self.assertRedirects(resp_known, reverse("password_reset_verify"))
+            self.assertContains(resp_known, generic_msg)
+            mock_send.assert_called_once()
+            code = self._extract_code(mock_send)
+
+            # Verify code -> grants short-lived reset session
+            resp_code = self.client.post(
+                reverse("password_reset_verify"),
+                {"action": "verify", "code": code},
+            )
+            self.assertRedirects(resp_code, reverse("password_reset_confirm_code"))
+
+            # Weak password rejected by Django validators
+            resp_weak = self.client.post(
+                reverse("password_reset_confirm_code"),
+                {"new_password1": "password", "new_password2": "password"},
+            )
+            self.assertEqual(resp_weak.status_code, 200)
+            self.student.refresh_from_db()
+            self.assertTrue(self.student.check_password("InitialStrongPassword!9"))
+
+            # Strong password succeeds
+            resp_new = self.client.post(
+                reverse("password_reset_confirm_code"),
+                {"new_password1": "BrandNew!Pass2026", "new_password2": "BrandNew!Pass2026"},
+            )
+            self.assertRedirects(resp_new, reverse("login"))
+            self.student.refresh_from_db()
+            self.assertTrue(self.student.check_password("BrandNew!Pass2026"))
+
+    def test_change_password_requires_current_password_and_code_for_student_and_owner(self) -> None:
+        # Student profile form_type=password cannot bypass email code
+        self.client.force_login(self.student)
+        bypass_resp = self.client.post(
+            reverse("student_profile"),
+            {
+                "form_type": "password",
+                "old_password": "InitialStrongPassword!9",
+                "new_password1": "Bypassed!Pass2026",
+                "new_password2": "Bypassed!Pass2026",
+            },
+        )
+        self.assertRedirects(bypass_resp, reverse("change_password"))
+        self.student.refresh_from_db()
+        self.assertTrue(self.student.check_password("InitialStrongPassword!9"))
+
+        with patch("core.services.send_transactional_email") as mock_send:
+            # Test both student and owner
+            for user, current_pw, new_pw, back_url in (
+                (self.student, "InitialStrongPassword!9", "StudentNew!Pass2026", "student_profile"),
+                (self.owner, "OwnerStrongPassword!9", "OwnerNew!Pass2026", "owner_dashboard"),
+            ):
+                mock_send.reset_mock()
+                self.client.force_login(user)
+
+                # Wrong current password cannot request code
+                bad_req = self.client.post(
+                    reverse("change_password"),
+                    {"action": "send_code", "old_password": "WrongPassword!"},
+                )
+                self.assertEqual(bad_req.status_code, 200)
+                mock_send.assert_not_called()
+
+                # Correct current password sends code
+                ok_req = self.client.post(
+                    reverse("change_password"),
+                    {"action": "send_code", "old_password": current_pw},
+                )
+                self.assertRedirects(ok_req, reverse("change_password"))
+                mock_send.assert_called_once()
+                code = self._extract_code(mock_send)
+
+                # Valid code with wrong current password fails
+                bad_confirm = self.client.post(
+                    reverse("change_password"),
+                    {
+                        "action": "change",
+                        "old_password": "WrongPassword!",
+                        "code": code,
+                        "new_password1": new_pw,
+                        "new_password2": new_pw,
+                    },
+                )
+                self.assertEqual(bad_confirm.status_code, 200)
+                user.refresh_from_db()
+                self.assertTrue(user.check_password(current_pw))
+
+                # Valid current password + code + strong password succeeds
+                ok_confirm = self.client.post(
+                    reverse("change_password"),
+                    {
+                        "action": "change",
+                        "old_password": current_pw,
+                        "code": code,
+                        "new_password1": new_pw,
+                        "new_password2": new_pw,
+                    },
+                )
+                self.assertRedirects(ok_confirm, reverse(back_url))
+                user.refresh_from_db()
+                self.assertTrue(user.check_password(new_pw))
+
+    def test_otp_security_rules_expiry_attempts_purpose_cooldown_rate_limit_and_send_failure(self) -> None:
+        with patch("core.services.send_transactional_email") as mock_send:
+            # Issue register code
+            rec1 = EmailVerificationService.issue_and_send(
+                email=self.student.email,
+                purpose=EmailVerificationCode.PURPOSE_REGISTER,
+                user=self.student,
+            )
+            code1 = self._extract_code(mock_send)
+
+            # Cross-purpose use must fail
+            with self.assertRaises(OTPInvalidError):
+                EmailVerificationService.verify_code(
+                    email=self.student.email,
+                    purpose=EmailVerificationCode.PURPOSE_PASSWORD_RESET,
+                    code=code1,
+                )
+
+            # 60-second resend cooldown enforced
+            with self.assertRaises(OTPRateLimitError):
+                EmailVerificationService.issue_and_send(
+                    email=self.student.email,
+                    purpose=EmailVerificationCode.PURPOSE_REGISTER,
+                    user=self.student,
+                )
+
+            # Advance created_at beyond cooldown; issuing a new code cancels the old one
+            EmailVerificationCode.objects.filter(id=rec1.id).update(
+                created_at=timezone.now() - timedelta(seconds=65)
+            )
+            rec2 = EmailVerificationService.issue_and_send(
+                email=self.student.email,
+                purpose=EmailVerificationCode.PURPOSE_REGISTER,
+                user=self.student,
+            )
+            code2 = self._extract_code(mock_send)
+            rec1.refresh_from_db()
+            self.assertIsNotNone(rec1.invalidated_at)
+
+            # 5 wrong attempts invalidate code2 (6th attempt fails even with right code)
+            wrong = "000000" if code2 != "000000" else "999999"
+            for _ in range(5):
+                with self.assertRaises(OTPInvalidError):
+                    EmailVerificationService.verify_code(
+                        email=self.student.email,
+                        purpose=EmailVerificationCode.PURPOSE_REGISTER,
+                        code=wrong,
+                    )
+            rec2.refresh_from_db()
+            self.assertEqual(rec2.attempts, 5)
+            self.assertIsNotNone(rec2.invalidated_at)
+            with self.assertRaises(OTPInvalidError):
+                EmailVerificationService.verify_code(
+                    email=self.student.email,
+                    purpose=EmailVerificationCode.PURPOSE_REGISTER,
+                    code=code2,
+                )
+
+            # Expired code is rejected
+            EmailVerificationCode.objects.filter(id=rec2.id).update(
+                created_at=timezone.now() - timedelta(seconds=65)
+            )
+            rec3 = EmailVerificationService.issue_and_send(
+                email=self.student.email,
+                purpose=EmailVerificationCode.PURPOSE_REGISTER,
+                user=self.student,
+            )
+            code3 = self._extract_code(mock_send)
+            EmailVerificationCode.objects.filter(id=rec3.id).update(
+                expires_at=timezone.now() - timedelta(seconds=1)
+            )
+            with self.assertRaises(OTPInvalidError):
+                EmailVerificationService.verify_code(
+                    email=self.student.email,
+                    purpose=EmailVerificationCode.PURPOSE_REGISTER,
+                    code=code3,
+                )
+
+            # Hourly per-email rate limit (5 per hour) enforced
+            EmailVerificationCode.objects.filter(email=self.student.email).update(
+                created_at=timezone.now() - timedelta(minutes=2)
+            )
+            for idx in range(2):
+                EmailVerificationService.issue_and_send(
+                    email=self.student.email,
+                    purpose=EmailVerificationCode.PURPOSE_REGISTER,
+                    user=self.student,
+                )
+                EmailVerificationCode.objects.filter(email=self.student.email).update(
+                    created_at=timezone.now() - timedelta(minutes=2)
+                )
+            with self.assertRaises(OTPRateLimitError):
+                EmailVerificationService.issue_and_send(
+                    email=self.student.email,
+                    purpose=EmailVerificationCode.PURPOSE_REGISTER,
+                    user=self.student,
+                )
+
+        # Send failure shows clear error and deletes unsent code so user can resend
+        fresh_email = "fail_send@example.com"
+        with patch("core.services.send_transactional_email", side_effect=EmailSendError("Could not send the verification email. Please try again.")):
+            reg_fail = self.client.post(
+                reverse("register"),
+                {
+                    "username": "fail_send_user",
+                    "email": fresh_email,
+                    "first_name": "Fail",
+                    "last_name": "Send",
+                    "age": "22",
+                    "contact_number": "9876543210",
+                    "user_type": "student",
+                    "occupation": "student",
+                    "password1": "Str0ng!Pass#2026",
+                    "password2": "Str0ng!Pass#2026",
+                },
+                follow=True,
+            )
+            self.assertContains(reg_fail, "Could not send the verification email.")
+            self.assertEqual(EmailVerificationCode.objects.filter(email=fresh_email).count(), 0)
+
+        # Resend succeeds immediately after failed send (no cooldown block)
+        with patch("core.services.send_transactional_email") as mock_resend:
+            resend_resp = self.client.post(
+                reverse("verify_email"),
+                {"action": "resend", "email": fresh_email},
+                follow=True,
+            )
+            self.assertEqual(resend_resp.status_code, 200)
+            mock_resend.assert_called_once()
+            self.assertEqual(EmailVerificationCode.objects.filter(email=fresh_email).count(), 1)

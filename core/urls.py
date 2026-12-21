@@ -1,12 +1,15 @@
-from django.contrib.auth import views as auth_views
-from django.urls import path, reverse_lazy
+from django.urls import path
 
 from .views import (
     AboutView,
     BedAvailabilityToggleView,
     BookingRequestView,
     BookingSuccessView,
+    ChangePasswordCodeView,
     ContactView,
+    ForgotPasswordRequestView,
+    ForgotPasswordSetNewView,
+    ForgotPasswordVerifyCodeView,
     HomeView,
     LoginView,
     LogoutView,
@@ -24,6 +27,7 @@ from .views import (
     StudentBookingUpdateDatesView,
     StudentBookingsView,
     StudentProfileView,
+    VerifyEmailView,
 )
 
 urlpatterns = [
@@ -34,6 +38,8 @@ urlpatterns = [
     path("login/", LoginView.as_view(), name="login"),
     path("logout/", LogoutView.as_view(), name="logout"),
     path("register/", RegisterView.as_view(), name="register"),
+    path("verify-email/", VerifyEmailView.as_view(), name="verify_email"),
+    path("account/change-password/", ChangePasswordCodeView.as_view(), name="change_password"),
     path("pg/<int:pk>/", PGDetailView.as_view(), name="pg_detail"),
     path("profile/", StudentProfileView.as_view(), name="student_profile"),
     path("my-bookings/", StudentBookingsView.as_view(), name="student_bookings"),
@@ -69,33 +75,7 @@ urlpatterns = [
         OwnerBookingDecisionView.as_view(),
         name="owner_booking_decision",
     ),
-    path(
-        "password-reset/",
-        auth_views.PasswordResetView.as_view(
-            template_name="auth/password_reset.html",
-            email_template_name="auth/password_reset_email.txt",
-            html_email_template_name="auth/password_reset_email.html",
-            subject_template_name="auth/password_reset_subject.txt",
-            success_url=reverse_lazy("password_reset_done"),
-        ),
-        name="password_reset",
-    ),
-    path(
-        "password-reset/done/",
-        auth_views.PasswordResetDoneView.as_view(template_name="auth/password_reset_done.html"),
-        name="password_reset_done",
-    ),
-    path(
-        "reset/<uidb64>/<token>/",
-        auth_views.PasswordResetConfirmView.as_view(
-            template_name="auth/password_reset_confirm.html",
-            success_url=reverse_lazy("password_reset_complete"),
-        ),
-        name="password_reset_confirm",
-    ),
-    path(
-        "reset/done/",
-        auth_views.PasswordResetCompleteView.as_view(template_name="auth/password_reset_complete.html"),
-        name="password_reset_complete",
-    ),
+    path("password-reset/", ForgotPasswordRequestView.as_view(), name="password_reset"),
+    path("password-reset/verify/", ForgotPasswordVerifyCodeView.as_view(), name="password_reset_verify"),
+    path("password-reset/new-password/", ForgotPasswordSetNewView.as_view(), name="password_reset_confirm_code"),
 ]

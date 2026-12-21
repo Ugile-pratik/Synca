@@ -195,38 +195,12 @@
         <div class="card border-0 shadow-sm mb-4">
             <div class="card-header bg-white py-3">
                 <h3 class="h5 mb-1">Security Settings</h3>
-                <p class="text-muted small mb-0">Update your password regularly to keep your account safe.</p>
+                <p class="text-muted small mb-0">Password changes require your current password and a 6-digit email verification code.</p>
             </div>
             <div class="card-body p-4">
-                <button class="btn btn-outline-primary" type="button" data-bs-toggle="collapse" data-bs-target="#passwordCollapse" aria-expanded="false">
+                <a class="btn btn-outline-primary" href="{% url 'change_password' %}">
                     <i class="bi bi-shield-lock me-2"></i>Change Password
-                </button>
-                <div class="collapse mt-3" id="passwordCollapse">
-                    <form method="post" class="row g-3">
-                        {% csrf_token %}
-                        <input type="hidden" name="form_type" value="password">
-                        <div class="col-12">
-                            <label class="form-label">Current Password</label>
-                            {{ password_form.old_password }}
-                            {% for error in password_form.old_password.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
-                        </div>
-                        <div class="col-md-6">
-                            <label class="form-label">New Password</label>
-                            {{ password_form.new_password1 }}
-                            {% for error in password_form.new_password1.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
-                        </div>
-                        <div class="col-md-6">
-                            <label class="form-label">Confirm Password</label>
-                            {{ password_form.new_password2 }}
-                            {% for error in password_form.new_password2.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
-                        </div>
-                        <div class="col-12 d-flex gap-2">
-                            <button type="submit" class="btn btn-primary">Update Password</button>
-                            <button type="button" class="btn btn-outline-secondary" data-bs-toggle="collapse" data-bs-target="#passwordCollapse">Cancel</button>
-                        </div>
-                    </form>
-                    <p class="text-muted small mt-3 mb-0">Password must be at least 8 characters and include a mix of letters, numbers, and symbols.</p>
-                </div>
+                </a>
             </div>
         </div>
 

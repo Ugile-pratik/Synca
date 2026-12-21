@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 
-from .models import Bed, Booking, PG, Review, Room, User
+from .models import Bed, Booking, EmailVerificationCode, PG, Review, Room, User
 
 
 @admin.register(User)
@@ -27,6 +27,14 @@ class PGAdmin(admin.ModelAdmin):
 	list_display = ('pg_name', 'owner', 'pg_type', 'area')
 	list_filter = ('pg_type', 'area')
 	search_fields = ('pg_name', 'area', 'owner__username', 'owner__email')
+
+
+@admin.register(EmailVerificationCode)
+class EmailVerificationCodeAdmin(admin.ModelAdmin):
+	list_display = ('email', 'purpose', 'attempts', 'max_attempts', 'expires_at', 'used_at', 'invalidated_at', 'created_at')
+	list_filter = ('purpose',)
+	search_fields = ('email', 'user__username')
+	readonly_fields = ('code_hash', 'created_at', 'expires_at', 'used_at', 'invalidated_at')
 
 
 admin.site.register(Room)
