@@ -1,5 +1,19 @@
-<footer class="bg-dark text-white py-4 mt-5">
-        <div class="container text-center">
-            <p class="mb-0">&copy; 2025 Synca. All rights reserved.</p>
+{% load static %}
+<footer class="site-footer">
+    <div class="container">
+        <div class="d-flex flex-column flex-md-row align-items-start align-items-md-center justify-content-between gap-3">
+            <a class="site-footer-brand" href="{% url 'home' %}">
+                <img src="{% static 'images/logo.svg' %}" class="site-footer-logo" alt="Synca logo" width="28" height="28">
+                <span>Synca</span>
+            </a>
+
+            <nav class="site-footer-links" aria-label="Footer navigation">
+                <a href="{% url 'home' %}">Home</a>
+                <a href="{% url 'about' %}">About</a>
+                <a href="{% url 'contact' %}">Contact</a>
+            </nav>
+
+            <p class="site-footer-meta mb-0">&copy; {% now "Y" %} Synca. All rights reserved.</p>
         </div>
-    </footer>
+    </div>
+</footer>

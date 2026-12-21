@@ -11,56 +11,48 @@
     <link rel="icon" type="image/svg+xml" href="{% static 'images/logo.svg' %}">
     <link rel="alternate icon" type="image/png" href="{% static 'images/logo.png' %}">
 
+    <!-- Plus Jakarta Sans (with system-ui fallback) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+    <!-- Vendor CSS (loaded first so Synca design system overrides cleanly) -->
     <link rel="preload" href="{% static 'css/fonts/bootstrap-icons.woff2' %}" as="font" type="font/woff2" crossorigin>
-
-    <!-- Custom CSS -->
-    <link rel="stylesheet" href="{% static 'css/base.css' %}">
-    <link rel="stylesheet" href="{% static 'css/layout.css' %}">
-    <link rel="stylesheet" href="{% static 'css/components.css' %}">
-    <link rel="stylesheet" href="{% static 'css/forms.css' %}">
-    <link rel="stylesheet" href="{% static 'css/auth.css' %}">
-    <link rel="stylesheet" href="{% static 'css/responsive.css' %}">
-    {% block extra_css %}{% endblock %}
-
-    <!-- Bootstrap 5 CSS -->
-    <link rel="preload" href="{% static 'css/bootstrap.min.css' %}" as="style">
     <link href="{% static 'css/bootstrap.min.css' %}" rel="stylesheet">
-
-    <!-- Bootstrap Icons -->
-    <link rel="preload" href="{% static 'css/bootstrap-icons.css' %}" as="style">
     <link rel="stylesheet" href="{% static 'css/bootstrap-icons.css' %}">
 
+    <!-- Synca Design System CSS -->
+    <link rel="stylesheet" href="{% static 'css/tokens.css' %}?v=20261221c">
+    <link rel="stylesheet" href="{% static 'css/base.css' %}?v=20261221c">
+    <link rel="stylesheet" href="{% static 'css/layout.css' %}?v=20261221c">
+    <link rel="stylesheet" href="{% static 'css/components.css' %}?v=20261221c">
+    <link rel="stylesheet" href="{% static 'css/forms.css' %}?v=20261221c">
+    <link rel="stylesheet" href="{% static 'css/auth.css' %}?v=20261221d">
+    <link rel="stylesheet" href="{% static 'css/responsive.css' %}?v=20261221d">
+    {% block extra_css %}{% endblock %}
 </head>
 <body
     data-auth="{% if request.user.is_authenticated %}true{% else %}false{% endif %}"
     data-user-type="{% if request.user.is_authenticated %}{{ request.user.user_type|default_if_none:'' }}{% endif %}"
     data-page="{{ request.resolver_match.url_name|default_if_none:'' }}"
 >
-  
     <!-- Navbar -->
     {% include 'partials/navbar.html' %}
 
-    <!-- Messages -->
-    {% if messages %}
-    <div class="container mt-3">
-        {% for message in messages %}
-        <div class="alert alert-{{ message.tags }} alert-dismissible fade show" role="alert">
-            {{ message }}
-            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-        </div>
-        {% endfor %}
-    </div>
-    {% endif %}
-    
+    <!-- Toast Notifications (Django Messages + JS alerts) -->
+    {% include 'partials/toasts.html' %}
+
     <!-- Main Content -->
-    {% block content %}{% endblock %}
-    
+    <main class="site-main">
+        {% block content %}{% endblock %}
+    </main>
+
     <!-- Footer -->
     {% include 'partials/footer.html' %}
-    
-    <!-- Bootstrap JS Bundle -->
+
+    <!-- Bootstrap JS Bundle & App Entry -->
     <script src="{% static 'js/bootstrap.bundle.min.js' %}" defer></script>
-    <script type="module" src="{% static 'js/main.js' %}?v=20261127"></script>
+    <script type="module" src="{% static 'js/main.js' %}?v=20261221d"></script>
 
     {% block extra_js %}{% endblock %}
 </body>

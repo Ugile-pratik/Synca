@@ -1,13 +1,119 @@
-:root {
-  --primary-color: #030213;
-  --secondary-color: #f3f3f5;
-  --accent-color: #0d6efd;
-  --text-muted: #717182;
-  --border-color: rgba(0, 0, 0, 0.1);
+/* ==========================================================================
+   Base Styles & Typography Scale
+   ========================================================================== */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  overflow-x: clip;
 }
 
 body {
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
-    "Helvetica Neue", Arial, sans-serif;
-  color: var(--primary-color);
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: var(--leading-normal);
+  color: var(--color-text);
+  background-color: var(--color-bg);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: clip;
+}
+
+.site-main {
+  flex: 1 0 auto;
+  width: 100%;
+}
+
+/* Type scale (zero-specificity color so utilities like .text-white always win) */
+h1, h2, h3, h4, h5, h6,
+.h1, .h2, .h3, .h4, .h5, .h6 {
+  font-family: var(--font-sans);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-tight);
+  letter-spacing: -0.02em;
+}
+
+:where(h1, h2, h3, h4, h5, h6, .h1, .h2, .h3, .h4, .h5, .h6) {
+  color: var(--color-text);
+}
+
+h1, .h1 {
+  font-size: clamp(var(--text-2xl), 3vw, var(--text-4xl));
+}
+
+h2, .h2 {
+  font-size: clamp(var(--text-xl), 2.2vw, var(--text-3xl));
+}
+
+h3, .h3 {
+  font-size: var(--text-2xl);
+}
+
+h4, .h4 {
+  font-size: var(--text-xl);
+  font-weight: var(--weight-semibold);
+}
+
+h5, .h5 {
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+}
+
+h6, .h6 {
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+}
+
+small,
+.small {
+  font-size: var(--text-sm);
+}
+
+a {
+  color: var(--color-primary);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+  transition: color var(--transition-fast);
+}
+
+a:hover {
+  color: var(--color-primary-hover);
+}
+
+/* Consistent accessible focus ring */
+:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+button:focus:not(:focus-visible),
+a:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.text-muted {
+  color: var(--color-text-muted) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

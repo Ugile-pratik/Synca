@@ -139,6 +139,15 @@ function setupMobileNavbar() {
 
 function initializeModules() {
   setupMobileNavbar();
+  import('./modules/alerts.js?v=20261221d')
+    .then((module) => {
+      if (typeof module.initToasts === 'function') {
+        module.initToasts();
+      }
+    })
+    .catch((error) => {
+      console.error('Failed to initialize toasts module', error);
+    });
 
   moduleRegistry.forEach(({ condition, loader }) => {
     if (condition()) {

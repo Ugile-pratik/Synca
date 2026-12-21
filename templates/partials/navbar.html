@@ -1,93 +1,107 @@
 {% load static %}
-<!-- Navigation -->
 {% if not hide_nav %}
     {% with current=request.resolver_match.url_name|default:'' %}
-    <nav class="navbar navbar-expand-lg navbar-light bg-white border-bottom sticky-top">
+    <nav class="navbar navbar-expand-lg site-navbar sticky-top" aria-label="Main navigation">
         <div class="container">
-            <a class="navbar-brand d-flex align-items-center gap-2" href="{% url 'home' %}">
-                <img src="{% static 'images/logo.svg' %}" class="navbar-logo" alt="Synca logo" />
-                <div>
-                    <div class="fw-bold">Synca</div>
-                    <div class="navbar-tagline">Syncing up with the perfect place</div>
-                </div>
+            <a class="navbar-brand" href="{% if user.is_authenticated and user.user_type == 'owner' %}{% url 'owner_dashboard' %}{% else %}{% url 'home' %}{% endif %}">
+                <img src="{% static 'images/logo.svg' %}" class="navbar-logo" alt="Synca logo" width="40" height="40">
+                <span class="navbar-brand-text">
+                    <span class="navbar-brand-name">Synca</span>
+                    <span class="navbar-tagline">Syncing up with the perfect place</span>
+                </span>
             </a>
-            
+
             <button class="navbar-toggler modern-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav" aria-controls="navbarNav" aria-expanded="false" aria-label="Toggle navigation">
-                <span class="toggler-bar top"></span>
-                <span class="toggler-bar middle"></span>
-                <span class="toggler-bar bottom"></span>
+                <span class="toggler-bar top" aria-hidden="true"></span>
+                <span class="toggler-bar middle" aria-hidden="true"></span>
+                <span class="toggler-bar bottom" aria-hidden="true"></span>
             </button>
-            
+
             <div class="collapse navbar-collapse" id="navbarNav">
-                <ul class="navbar-nav ms-auto align-items-center">
-                    {% if not user.is_authenticated or user.user_type != 'owner' %}
-                    <li class="nav-item">
-                        <a class="nav-link {% if current == 'home' %}active{% endif %}" href="{% url 'home' %}" {% if current == 'home' %}aria-current="page"{% endif %}>
-                            <i class="bi bi-house me-1" aria-hidden="true"></i>
-                            Home
-                        </a>
-                    </li>
+                <ul class="navbar-nav ms-auto align-items-lg-center">
+                    {% if user.is_authenticated and user.user_type == 'owner' %}
+                        <li class="nav-item">
+                            <a class="nav-link {% if current == 'owner_dashboard' or current == 'add_property' or current == 'owner_edit_property' or current == 'owner_add_offline_booking' %}active{% endif %}"
+                               href="{% url 'owner_dashboard' %}"
+                               {% if current == 'owner_dashboard' %}aria-current="page"{% endif %}>
+                                <i class="bi bi-speedometer2" aria-hidden="true"></i>
+                                <span>Dashboard</span>
+                            </a>
+                        </li>
+                    {% else %}
+                        <li class="nav-item">
+                            <a class="nav-link {% if current == 'home' or current == 'pg_detail' or current == 'booking' or current == 'booking_success' %}active{% endif %}"
+                               href="{% url 'home' %}"
+                               {% if current == 'home' %}aria-current="page"{% endif %}>
+                                <i class="bi bi-house" aria-hidden="true"></i>
+                                <span>Home</span>
+                            </a>
+                        </li>
                     {% endif %}
+
+                    {% if user.is_authenticated and user.user_type == 'student' %}
+                        <li class="nav-item">
+                            <a class="nav-link {% if current == 'student_bookings' %}active{% endif %}"
+                               href="{% url 'student_bookings' %}"
+                               {% if current == 'student_bookings' %}aria-current="page"{% endif %}>
+                                <i class="bi bi-journal-bookmark" aria-hidden="true"></i>
+                                <span>My Bookings</span>
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link {% if current == 'student_profile' %}active{% endif %}"
+                               href="{% url 'student_profile' %}"
+                               {% if current == 'student_profile' %}aria-current="page"{% endif %}>
+                                <i class="bi bi-person-circle" aria-hidden="true"></i>
+                                <span>My Profile</span>
+                            </a>
+                        </li>
+                    {% endif %}
+
                     <li class="nav-item">
-                        <a class="nav-link {% if current == 'about' %}active{% endif %}" href="{% url 'about' %}" {% if current == 'about' %}aria-current="page"{% endif %}>
-                            <i class="bi bi-info-circle me-1" aria-hidden="true"></i>
-                            About
+                        <a class="nav-link {% if current == 'about' %}active{% endif %}"
+                           href="{% url 'about' %}"
+                           {% if current == 'about' %}aria-current="page"{% endif %}>
+                            <i class="bi bi-info-circle" aria-hidden="true"></i>
+                            <span>About</span>
                         </a>
                     </li>
                     <li class="nav-item">
-                        <a class="nav-link {% if current == 'contact' %}active{% endif %}" href="{% url 'contact' %}" {% if current == 'contact' %}aria-current="page"{% endif %}>
-                            <i class="bi bi-envelope me-1" aria-hidden="true"></i>
-                            Contact
+                        <a class="nav-link {% if current == 'contact' %}active{% endif %}"
+                           href="{% url 'contact' %}"
+                           {% if current == 'contact' %}aria-current="page"{% endif %}>
+                            <i class="bi bi-envelope" aria-hidden="true"></i>
+                            <span>Contact</span>
                         </a>
                     </li>
 
                     {% if user.is_authenticated %}
-                        {% if user.user_type == 'student' %}
-                        <li class="nav-item">
-                            <a class="nav-link {% if current == 'student_bookings' %}active{% endif %}" href="{% url 'student_bookings' %}" {% if current == 'student_bookings' %}aria-current="page"{% endif %}>
-                                <i class="bi bi-journal-bookmark me-1" aria-hidden="true"></i>
-                                My Bookings
-                            </a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link {% if current == 'student_profile' %}active{% endif %}" href="{% url 'student_profile' %}" {% if current == 'student_profile' %}aria-current="page"{% endif %}>
-                                <i class="bi bi-person-circle me-1" aria-hidden="true"></i>
-                                My Profile
-                            </a>
-                        </li>
-                        {% endif %}
-                        {% if user.user_type == 'owner' %}
-                        <li class="nav-item">
-                            <a class="nav-link {% if current == 'owner_dashboard' %}active{% endif %}" href="{% url 'owner_dashboard' %}" {% if current == 'owner_dashboard' %}aria-current="page"{% endif %}>
-                                <i class="bi bi-speedometer2 me-1" aria-hidden="true"></i>
-                                Dashboard
-                            </a>
-                        </li>
-                        {% endif %}
-
-                        <li class="nav-item mx-2">
-                            <span class="badge bg-secondary">
-                                <i class="bi bi-person me-1"></i> {{ user.get_full_name|default:user.username }}
+                        <li class="nav-item ms-lg-2">
+                            <span class="navbar-user-chip" title="{{ user.get_full_name|default:user.username }}">
+                                <i class="bi bi-person" aria-hidden="true"></i>
+                                <span>{{ user.get_full_name|default:user.username }}</span>
                             </span>
                         </li>
-
-                        <li class="nav-item">
+                        <li class="nav-item navbar-actions ms-lg-1">
                             <form method="post" action="{% url 'logout' %}" class="d-inline">
                                 {% csrf_token %}
-                                <button type="submit" class="btn btn-outline-dark btn-sm">
-                                    <i class="bi bi-box-arrow-right me-1"></i> Logout
+                                <button type="submit" class="btn btn-outline-secondary btn-sm">
+                                    <i class="bi bi-box-arrow-right" aria-hidden="true"></i>
+                                    <span>Logout</span>
                                 </button>
                             </form>
                         </li>
                     {% else %}
-                        <li class="nav-item">
-                            <a class="btn btn-outline-dark btn-sm me-2" href="{% url 'login' %}" {% if current == 'login' %}aria-current="page"{% endif %}>
-                                <span>Login</span>
+                        <li class="nav-item navbar-actions ms-lg-2">
+                            <a class="btn btn-outline-secondary btn-sm {% if current == 'login' %}active{% endif %}"
+                               href="{% url 'login' %}"
+                               {% if current == 'login' %}aria-current="page"{% endif %}>
+                                Login
                             </a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="btn btn-primary btn-sm" href="{% url 'register' %}" {% if current == 'register' %}aria-current="page"{% endif %}>
-                                <span>Register</span>
+                            <a class="btn btn-primary btn-sm"
+                               href="{% url 'register' %}"
+                               {% if current == 'register' %}aria-current="page"{% endif %}>
+                                Register
                             </a>
                         </li>
                     {% endif %}

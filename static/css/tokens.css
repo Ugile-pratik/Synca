@@ -1,0 +1,193 @@
+/* ==========================================================================
+   Synca Design Tokens
+   Single source of truth for palette, typography, spacing, radii & shadows.
+   All foreground/background pairs meet WCAG AA (>= 4.5:1 normal text).
+   ========================================================================== */
+
+:root {
+  /* Brand: Indigo Primary */
+  --color-primary: #4f46e5;         /* 6.29:1 with #FFFFFF, 6.01:1 on #F8FAFC */
+  --color-primary-hover: #4338ca;   /* 7.90:1 with #FFFFFF */
+  --color-primary-active: #3730a3;  /* 9.60:1 with #FFFFFF */
+  --color-primary-soft: #eef2ff;
+  --color-primary-border: #c7d2fe;
+  --color-primary-text: #3730a3;    /* 8.88:1 on #EEF2FF */
+  --color-primary-rgb: 79, 70, 229;
+
+  /* Brand: Orange Accent */
+  --color-accent: #f97316;          /* brand fill/icon highlight; pair with slate-900 text (6.37:1) */
+  --color-accent-hover: #ea580c;
+  --color-accent-contrast: #0f172a; /* 6.37:1 on #F97316 */
+  --color-accent-text: #c2410c;     /* 5.18:1 on #FFFFFF, 4.88:1 on #FFF7ED */
+  --color-accent-text-hover: #9a3412;
+  --color-accent-soft: #fff7ed;
+  --color-accent-border: #fed7aa;
+  --color-accent-rgb: 249, 115, 22;
+
+  /* Neutrals: Slate */
+  --color-white: #ffffff;
+  --color-slate-50: #f8fafc;
+  --color-slate-100: #f1f5f9;
+  --color-slate-200: #e2e8f0;
+  --color-slate-300: #cbd5e1;
+  --color-slate-400: #94a3b8;
+  --color-slate-500: #64748b;       /* 4.76:1 on #FFFFFF, 4.55:1 on #F8FAFC */
+  --color-slate-600: #475569;       /* 7.58:1 on #FFFFFF */
+  --color-slate-700: #334155;       /* 9.90:1 on #F8FAFC */
+  --color-slate-800: #1e293b;
+  --color-slate-900: #0f172a;       /* 17.06:1 on #F8FAFC */
+
+  /* Semantic surfaces & text */
+  --color-bg: var(--color-slate-50);
+  --color-surface: var(--color-white);
+  --color-surface-subtle: var(--color-slate-100);
+  --color-text: var(--color-slate-900);
+  --color-text-secondary: var(--color-slate-700);
+  --color-text-muted: var(--color-slate-500);
+  --color-border: var(--color-slate-200);
+  --color-border-strong: var(--color-slate-300);
+
+  /* Status: Success */
+  --color-success: #047857;         /* 5.48:1 with #FFFFFF */
+  --color-success-hover: #065f46;
+  --color-success-soft: #ecfdf5;
+  --color-success-border: #a7f3d0;
+  --color-success-text: #065f46;    /* 7.29:1 on #ECFDF5 */
+  --color-success-rgb: 4, 120, 87;
+
+  /* Status: Warning */
+  --color-warning: #f59e0b;
+  --color-warning-soft: #fffbeb;
+  --color-warning-border: #fcd34d;
+  --color-warning-text: #92400e;    /* 6.84:1 on #FFFBEB */
+  --color-warning-rgb: 245, 158, 11;
+
+  /* Status: Danger */
+  --color-danger: #dc2626;          /* 4.83:1 with #FFFFFF */
+  --color-danger-hover: #b91c1c;    /* 6.47:1 with #FFFFFF */
+  --color-danger-soft: #fef2f2;
+  --color-danger-border: #fecaca;
+  --color-danger-text: #991b1b;     /* 7.60:1 on #FEF2F2 */
+  --color-danger-rgb: 220, 38, 38;
+
+  /* Status: Info (aligned to primary indigo) */
+  --color-info: var(--color-primary);
+  --color-info-soft: var(--color-primary-soft);
+  --color-info-border: var(--color-primary-border);
+  --color-info-text: var(--color-primary-text);
+
+  /* Typography: Plus Jakarta Sans + system fallback */
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI",
+    Roboto, "Helvetica Neue", Arial, sans-serif;
+
+  /* Type scale */
+  --text-xs: 0.75rem;      /* 12px */
+  --text-sm: 0.875rem;     /* 14px */
+  --text-base: 1rem;       /* 16px */
+  --text-lg: 1.125rem;     /* 18px */
+  --text-xl: 1.25rem;      /* 20px */
+  --text-2xl: 1.5rem;      /* 24px */
+  --text-3xl: 1.875rem;    /* 30px */
+  --text-4xl: 2.25rem;     /* 36px */
+
+  /* Line heights */
+  --leading-tight: 1.2;
+  --leading-snug: 1.35;
+  --leading-normal: 1.55;
+  --leading-relaxed: 1.65;
+
+  /* Font weights */
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+
+  /* 8px Spacing Scale (with 4px micro step) */
+  --space-0-5: 0.25rem;    /* 4px */
+  --space-1: 0.5rem;       /* 8px */
+  --space-2: 1rem;         /* 16px */
+  --space-3: 1.5rem;       /* 24px */
+  --space-4: 2rem;         /* 32px */
+  --space-5: 2.5rem;       /* 40px */
+  --space-6: 3rem;         /* 48px */
+  --space-8: 4rem;         /* 64px */
+  --space-10: 5rem;        /* 80px */
+
+  /* Radii */
+  --radius-xs: 0.375rem;   /* 6px */
+  --radius-sm: 0.5rem;     /* 8px */
+  --radius-card: 0.75rem;  /* 12px */
+  --radius-lg: 1rem;       /* 16px */
+  --radius-pill: 9999px;
+
+  /* Soft Shadows */
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
+  --shadow-md: 0 8px 20px -4px rgba(15, 23, 42, 0.08), 0 2px 6px -1px rgba(15, 23, 42, 0.04);
+  --shadow-lg: 0 18px 36px -8px rgba(15, 23, 42, 0.12), 0 4px 12px -2px rgba(15, 23, 42, 0.05);
+  --shadow-focus: 0 0 0 3px rgba(var(--color-primary-rgb), 0.22);
+
+  /* Layout & Transitions */
+  --navbar-height: 72px;
+  --transition-fast: 150ms ease;
+  --transition-base: 220ms ease;
+  --z-navbar: 1030;
+  --z-drawer: 1090;
+  --z-toggler: 1100;
+  --z-toast: 1085;
+
+  /* Legacy token aliases kept for backward compatibility */
+  --primary-color: var(--color-primary);
+  --secondary-color: var(--color-surface-subtle);
+  --accent-color: var(--color-primary);
+  --text-muted: var(--color-text-muted);
+  --border-color: var(--color-border);
+
+  /* Bootstrap 5.3 variable bridge */
+  --bs-body-font-family: var(--font-sans);
+  --bs-body-font-size: var(--text-base);
+  --bs-body-line-height: var(--leading-normal);
+  --bs-body-color: var(--color-text);
+  --bs-body-color-rgb: 15, 23, 42;
+  --bs-body-bg: var(--color-bg);
+  --bs-body-bg-rgb: 248, 250, 252;
+  --bs-secondary-color: var(--color-text-muted);
+  --bs-secondary-color-rgb: 100, 116, 139;
+  --bs-primary: var(--color-primary);
+  --bs-primary-rgb: var(--color-primary-rgb);
+  --bs-primary-text-emphasis: var(--color-primary-text);
+  --bs-primary-bg-subtle: var(--color-primary-soft);
+  --bs-primary-border-subtle: var(--color-primary-border);
+  --bs-success: var(--color-success);
+  --bs-success-rgb: var(--color-success-rgb);
+  --bs-success-text-emphasis: var(--color-success-text);
+  --bs-success-bg-subtle: var(--color-success-soft);
+  --bs-success-border-subtle: var(--color-success-border);
+  --bs-warning: var(--color-warning);
+  --bs-warning-rgb: var(--color-warning-rgb);
+  --bs-warning-text-emphasis: var(--color-warning-text);
+  --bs-warning-bg-subtle: var(--color-warning-soft);
+  --bs-warning-border-subtle: var(--color-warning-border);
+  --bs-danger: var(--color-danger);
+  --bs-danger-rgb: var(--color-danger-rgb);
+  --bs-danger-text-emphasis: var(--color-danger-text);
+  --bs-danger-bg-subtle: var(--color-danger-soft);
+  --bs-danger-border-subtle: var(--color-danger-border);
+  --bs-info: var(--color-info);
+  --bs-info-rgb: var(--color-primary-rgb);
+  --bs-info-text-emphasis: var(--color-info-text);
+  --bs-info-bg-subtle: var(--color-info-soft);
+  --bs-info-border-subtle: var(--color-info-border);
+  --bs-border-color: var(--color-border);
+  --bs-border-radius: var(--radius-sm);
+  --bs-border-radius-lg: var(--radius-card);
+  --bs-link-color: var(--color-primary);
+  --bs-link-color-rgb: var(--color-primary-rgb);
+  --bs-link-hover-color: var(--color-primary-hover);
+  --bs-link-hover-color-rgb: 67, 56, 202;
+  --bs-nav-link-color: var(--color-text-secondary);
+  --bs-nav-link-hover-color: var(--color-primary);
+  --bs-nav-pills-link-active-color: #ffffff;
+  --bs-nav-pills-link-active-bg: var(--color-primary);
+  --bs-focus-ring-color: rgba(var(--color-primary-rgb), 0.25);
+}

@@ -1,30 +1,49 @@
-@media (max-width: 992px) {
-  .navbar {
-    padding: 12px 20px;
+/* ==========================================================================
+   Responsive Breakpoints (aligned with Bootstrap lg = 992px, sm = 576px)
+   ========================================================================== */
+
+@media (max-width: 991.98px) {
+  .site-navbar {
+    padding-block: var(--space-1);
+  }
+
+  .navbar .modern-toggler {
+    display: flex;
   }
 
   .navbar-collapse {
     position: fixed;
-    inset: 0;
-    padding: 96px 24px 32px;
-    background: #ffffff;
-    transform: translateY(-100%);
+    top: var(--navbar-height);
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: calc(100vh - var(--navbar-height));
+    height: calc(100dvh - var(--navbar-height));
+    padding: var(--space-3);
+    background-color: var(--color-surface);
+    border-top: 1px solid var(--color-border);
+    transform: translateY(-8px);
     opacity: 0;
+    visibility: hidden;
     pointer-events: none;
-    transition: transform 0.25s ease, opacity 0.25s ease;
-    z-index: 1090;
+    transition: transform var(--transition-base), opacity var(--transition-base), visibility var(--transition-base);
+    z-index: var(--z-drawer);
+    overflow-y: auto;
   }
 
   .navbar-collapse.show {
     transform: translateY(0);
     opacity: 1;
+    visibility: visible;
     pointer-events: auto;
-    overflow-y: auto;
   }
 
   .navbar-collapse.collapsing {
-    height: 100vh !important;
-    transform: translateY(-100%);
+    height: calc(100vh - var(--navbar-height)) !important;
+    height: calc(100dvh - var(--navbar-height)) !important;
+    transform: translateY(0);
+    opacity: 1;
+    visibility: visible;
     transition: none;
   }
 
@@ -33,187 +52,90 @@
   }
 
   .navbar-nav {
-    align-items: flex-start;
-    gap: 16px;
+    align-items: stretch;
+    gap: var(--space-1);
   }
 
-  .navbar-nav .nav-link::after {
-    bottom: -0.15rem;
-  }
-
-  .navbar-nav .nav-link,
-  .navbar-nav .btn {
-    display: block;
-    padding: 10px 0;
-    font-weight: 500;
-    color: var(--primary-color);
-    text-align: left;
-    background: none;
-    border: none;
-    border-radius: 0;
-    box-shadow: none;
+  .navbar-nav .nav-link {
     width: 100%;
+    min-height: 44px;
+    padding: 0.625rem var(--space-2);
+    font-size: var(--text-base);
+    border-radius: var(--radius-sm);
   }
 
-  .navbar-nav .btn {
-    padding-inline: 0;
+  .navbar-nav .nav-link.active {
+    box-shadow: inset 3px 0 0 var(--color-primary);
   }
 
-  .navbar-nav .nav-link:hover,
-  .navbar-nav .btn:hover {
-    background: none;
-    color: var(--primary-color);
-  }
-
-  .navbar-nav .nav-link i,
-  .navbar-nav .btn i {
-    display: none;
-  }
-
-  .hero-title {
-    font-size: clamp(2rem, 5vw, 3rem);
-  }
-
-  .hero-description {
-    font-size: 1rem;
-  }
-
-  .features-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .feature-card {
-    padding: 28px;
-  }
-
-  .dashboard-wrapper {
-    grid-template-columns: 1fr;
-  }
-
-  .stats-grid,
-  .transactions-list {
-    grid-column: 1;
-  }
-
-  .transactions-list {
-    max-height: none;
-  }
-}
-
-@media (max-width: 768px) {
-  .navbar-links {
-    display: none;
-  }
-
-  .hero-content {
-    padding: 40px 24px;
-  }
-
-  .hero-description {
+  .navbar-user-chip {
     max-width: 100%;
+    width: fit-content;
+    margin-block: var(--space-1);
+    font-size: var(--text-sm);
+    padding: 0.5rem var(--space-2);
   }
 
-  .features-grid {
-    grid-template-columns: 1fr;
-    gap: 16px;
-  }
-
-  .cta-section {
-    padding: 64px 24px;
-  }
-
-  .cta-buttons {
+  .navbar-actions {
     flex-direction: column;
-    gap: 12px;
-  }
-
-  .cta-buttons .btn {
+    align-items: stretch;
     width: 100%;
+    margin-top: var(--space-1);
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--color-border);
+    gap: var(--space-1);
   }
 
-  .auth-container {
-    padding: 24px;
-  }
-
-  .auth-card {
-    border-radius: 20px;
-  }
-
-  .dashboard-wrapper {
-    padding: 24px;
-  }
-
-  .stats-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .transactions-list {
-    gap: 12px;
-    padding: 16px;
+  .navbar-actions .btn,
+  .navbar-actions form,
+  .navbar-actions form .btn {
+    width: 100%;
+    min-height: 44px;
   }
 }
 
-@media (max-width: 576px) {
-  body {
-    font-size: 15px;
+@media (max-width: 575.98px) {
+  .navbar-brand .navbar-logo {
+    width: 36px;
+    height: 36px;
+  }
+
+  .navbar-brand-name {
+    font-size: 1.125rem;
+  }
+
+  .navbar-tagline {
+    font-size: 0.625rem;
+    max-width: 205px;
   }
 
   .hero-section {
-    padding: 40px 0 48px;
+    padding-block: var(--space-5);
   }
 
-  .hero-title {
-    font-size: clamp(1.75rem, 7vw, 2.5rem);
+  .synca-toast-container {
+    top: calc(var(--navbar-height) + var(--space-1));
+    left: var(--space-2);
+    right: var(--space-2);
+    width: auto;
   }
 
-  .hero-description {
-    font-size: 0.95rem;
-  }
-
-  .cta-section {
-    padding: 48px 20px;
-  }
-
-  .dashboard-wrapper {
-    padding: 20px;
-  }
-
-  .dashboard-header {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 12px;
-  }
-
-  .filter-group {
-    width: 100%;
-  }
-
-  .filter-group .btn {
-    width: 100%;
+  .site-footer {
+    margin-top: var(--space-6);
+    padding-block: var(--space-3);
   }
 }
 
-@media (max-width: 400px) {
-  .dashboard-wrapper {
-    padding: 16px;
+@media (max-width: 380px) {
+  .site-navbar .container {
+    padding-inline: var(--space-2);
   }
 
-  .transactions-list {
-    padding: 12px;
+  .navbar-tagline {
+    max-width: 185px;
   }
 
-  .transaction-item {
-    padding: 12px;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 8px;
-  }
-
-  .transaction-amount {
-    font-size: 1rem;
-  }
-
-  .transaction-date {
-    font-size: 0.85rem;
+  .stat-value {
+    font-size: var(--text-2xl);
   }
 }

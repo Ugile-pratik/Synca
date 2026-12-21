@@ -1,0 +1,62 @@
+<div class="synca-toast-container" id="syncaToastContainer" aria-live="polite" aria-atomic="true">
+    {% if messages %}
+        {% for message in messages %}
+            {% if 'danger' in message.tags or 'error' in message.tags %}
+                <div class="toast synca-toast synca-toast--danger show"
+                     role="alert"
+                     aria-live="assertive"
+                     aria-atomic="true"
+                     data-synca-toast
+                     data-bs-autohide="false">
+                    <div class="synca-toast-body">
+                        <i class="bi bi-exclamation-circle-fill synca-toast-icon" aria-hidden="true"></i>
+                        <div class="synca-toast-message">{{ message }}</div>
+                        <button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="Close notification"></button>
+                    </div>
+                </div>
+            {% elif 'success' in message.tags %}
+                <div class="toast synca-toast synca-toast--success show"
+                     role="status"
+                     aria-live="polite"
+                     aria-atomic="true"
+                     data-synca-toast
+                     data-bs-autohide="true"
+                     data-bs-delay="5000">
+                    <div class="synca-toast-body">
+                        <i class="bi bi-check-circle-fill synca-toast-icon" aria-hidden="true"></i>
+                        <div class="synca-toast-message">{{ message }}</div>
+                        <button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="Close notification"></button>
+                    </div>
+                </div>
+            {% elif 'warning' in message.tags %}
+                <div class="toast synca-toast synca-toast--warning show"
+                     role="alert"
+                     aria-live="polite"
+                     aria-atomic="true"
+                     data-synca-toast
+                     data-bs-autohide="true"
+                     data-bs-delay="6000">
+                    <div class="synca-toast-body">
+                        <i class="bi bi-exclamation-triangle-fill synca-toast-icon" aria-hidden="true"></i>
+                        <div class="synca-toast-message">{{ message }}</div>
+                        <button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="Close notification"></button>
+                    </div>
+                </div>
+            {% else %}
+                <div class="toast synca-toast synca-toast--info show"
+                     role="status"
+                     aria-live="polite"
+                     aria-atomic="true"
+                     data-synca-toast
+                     data-bs-autohide="true"
+                     data-bs-delay="5000">
+                    <div class="synca-toast-body">
+                        <i class="bi bi-info-circle-fill synca-toast-icon" aria-hidden="true"></i>
+                        <div class="synca-toast-message">{{ message }}</div>
+                        <button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="Close notification"></button>
+                    </div>
+                </div>
+            {% endif %}
+        {% endfor %}
+    {% endif %}
+</div>

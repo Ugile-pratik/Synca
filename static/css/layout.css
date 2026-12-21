@@ -1,69 +1,183 @@
+/* ==========================================================================
+   Layout: Sticky Navbar, Mobile Drawer, Footer, Sections
+   ========================================================================== */
+
+/* Navbar (solid surface avoids backdrop-filter creating a fixed-drawer containing block) */
+.site-navbar {
+  min-height: var(--navbar-height);
+  padding-block: var(--space-1);
+  background-color: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+  box-shadow: var(--shadow-xs);
+  z-index: var(--z-navbar);
+}
+
+.site-navbar .container {
+  gap: var(--space-1);
+}
+
 .navbar-brand {
-  font-size: 1.5rem;
-  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  padding-block: var(--space-0-5);
+  color: var(--color-text);
+  font-size: var(--text-xl);
+  font-weight: var(--weight-bold);
+  letter-spacing: -0.025em;
+  text-decoration: none;
+}
+
+.navbar-brand:hover,
+.navbar-brand:focus-visible {
+  color: var(--color-primary);
+}
+
+.navbar-brand-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.15;
 }
 
 .navbar-brand .navbar-logo {
   width: 40px;
   height: 40px;
   flex-shrink: 0;
-  transition: transform 0.2s ease;
+  transition: transform var(--transition-base);
 }
 
 .navbar-brand:hover .navbar-logo,
 .navbar-brand:focus-visible .navbar-logo {
-  transform: scale(1.05);
+  transform: scale(1.04);
+}
+
+.navbar-brand-name {
+  font-size: 1.25rem;
+  font-weight: var(--weight-bold);
+  color: var(--color-text);
 }
 
 .navbar-tagline {
-  font-size: 0.625rem;
-  color: var(--text-muted);
+  font-size: 0.6875rem;
+  font-weight: var(--weight-medium);
+  color: var(--color-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
+/* Nav links */
+.navbar-nav {
+  gap: var(--space-0-5);
+}
+
+.navbar-nav .nav-link {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: var(--space-1) 0.75rem;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--color-text-secondary);
+  transition: color var(--transition-fast), background-color var(--transition-fast);
+  white-space: nowrap;
+}
+
+.navbar-nav .nav-link:hover,
+.navbar-nav .nav-link:focus-visible {
+  color: var(--color-primary);
+  background-color: var(--color-primary-soft);
+}
+
+.navbar-nav .nav-link.active {
+  color: var(--color-primary-text);
+  font-weight: var(--weight-semibold);
+  background-color: var(--color-primary-soft);
+}
+
+/* Role / user pill in navbar */
+.navbar-user-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  max-width: 180px;
+  padding: 0.375rem 0.75rem;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-slate-100);
+  border: 1px solid var(--color-border);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+}
+
+.navbar-user-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.navbar-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+/* Mobile Hamburger Toggler (display controlled responsively so desktop stays hidden) */
 .navbar .modern-toggler {
   width: 44px;
   height: 44px;
-  border: none;
-  border-radius: 50%;
-  background: rgba(3, 2, 19, 0.05);
-  display: flex;
+  flex-shrink: 0;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-surface);
   align-items: center;
   justify-content: center;
   flex-direction: column;
-  gap: 6px;
-  transition: background 0.2s ease, transform 0.2s ease;
-  z-index: 1100;
+  gap: 5px;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
+  z-index: var(--z-toggler);
 }
 
-.navbar-nav .badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
+@media (min-width: 992px) {
+  .navbar .modern-toggler {
+    display: none;
+  }
 }
 
 .navbar .modern-toggler:hover {
-  background: rgba(3, 2, 19, 0.12);
+  background-color: var(--color-slate-100);
+  border-color: var(--color-border-strong);
 }
 
 .navbar .modern-toggler:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 0.2rem rgba(13, 110, 253, 0.25);
+  box-shadow: var(--shadow-focus);
 }
 
 .modern-toggler .toggler-bar {
-  width: 22px;
+  width: 20px;
   height: 2px;
-  background: var(--primary-color);
-  border-radius: 999px;
-  transition: transform 0.25s ease, opacity 0.2s ease;
+  background-color: var(--color-text);
+  border-radius: var(--radius-pill);
+  transition: transform var(--transition-base), opacity var(--transition-fast);
 }
 
 .modern-toggler[aria-expanded="true"] {
-  background: rgba(3, 2, 19, 0.15);
+  background-color: var(--color-primary-soft);
+  border-color: var(--color-primary-border);
+}
+
+.modern-toggler[aria-expanded="true"] .toggler-bar {
+  background-color: var(--color-primary);
 }
 
 .modern-toggler[aria-expanded="true"] .top {
-  transform: translateY(8px) rotate(45deg);
+  transform: translateY(7px) rotate(45deg);
 }
 
 .modern-toggler[aria-expanded="true"] .middle {
@@ -71,48 +185,63 @@
 }
 
 .modern-toggler[aria-expanded="true"] .bottom {
-  transform: translateY(-8px) rotate(-45deg);
+  transform: translateY(-7px) rotate(-45deg);
 }
 
-.navbar-nav .nav-link {
-  position: relative;
-  font-weight: 500;
-  transition: color 0.2s ease;
-}
-
-.navbar-nav .nav-link::after {
-  content: "";
-  position: absolute;
-  inset-inline: 0;
-  bottom: -0.35rem;
-  height: 2px;
-  background: var(--accent-color);
-  border-radius: 999px;
-  transform: scaleX(0);
-  transform-origin: center;
-  transition: transform 0.2s ease;
-}
-
-.navbar-nav .nav-link:hover,
-.navbar-nav .nav-link:focus-visible,
-.navbar-nav .nav-link.active {
-  color: var(--accent-color);
-}
-
-.navbar-nav .nav-link:hover::after,
-.navbar-nav .nav-link:focus-visible::after,
-.navbar-nav .nav-link.active::after {
-  transform: scaleX(1);
-}
-
-.navbar-nav .nav-link:focus-visible,
-.navbar-nav .btn:focus-visible,
-.modern-toggler:focus-visible {
-  outline: 2px solid var(--accent-color);
-  outline-offset: 4px;
-}
-
+/* Hero surface foundation */
 .hero-section {
-  background: linear-gradient(to bottom, #e7f3ff, #ffffff);
-  padding: 4rem 0;
+  background: linear-gradient(180deg, var(--color-primary-soft) 0%, var(--color-bg) 100%);
+  padding-block: var(--space-8);
+}
+
+/* Simple Footer */
+.site-footer {
+  margin-top: var(--space-8);
+  padding-block: var(--space-4);
+  background-color: var(--color-surface);
+  border-top: 1px solid var(--color-border);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.site-footer-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--color-text);
+  font-weight: var(--weight-bold);
+  text-decoration: none;
+}
+
+.site-footer-brand:hover {
+  color: var(--color-primary);
+}
+
+.site-footer-logo {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+}
+
+.site-footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.site-footer-links a {
+  color: var(--color-text-secondary);
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+}
+
+.site-footer-links a:hover,
+.site-footer-links a:focus-visible {
+  color: var(--color-primary);
+}
+
+.site-footer-meta {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
 }
